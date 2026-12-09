@@ -1,0 +1,17 @@
+{
+  "name": "wetalk",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "极简学术讨论论坛：频道 → 话题 → 聊天 + 文件",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "dev": "node --watch src/server.mjs",
+    "test": "node test/md.test.mjs && node test/smoke.mjs",
+    "gc": "node scripts/gc.mjs",
+    "backup": "node scripts/backup.mjs"
+  }
+}

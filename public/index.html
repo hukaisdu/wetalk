@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>WeTalk</title>
+<link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png?v=2" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
+<meta name="theme-color" content="#07c160">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- 登录 / 初始化 -->
+<main id="auth" class="auth hidden">
+  <form class="auth-card" id="auth-form" novalidate>
+    <div class="auth-brand"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#07c160"/><path d="M20 40c0-9 5-14 12-14s12 5 12 14" stroke="#ffffff" stroke-width="5" fill="none" stroke-linecap="round"/></svg><span class="brand-name">WeTalk</span></div>
+    <p class="auth-sub">学术讨论区 · 频道 · 话题 · 文件</p>
+    <h1 id="auth-title">用邮箱验证码登录</h1>
+    <p class="auth-hint hidden" id="auth-hint"></p>
+
+    <div id="email-fields">
+      <label class="field"><span>邮箱</span>
+        <input name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="name@example.com">
+      </label>
+      <div class="field code-row">
+        <label class="code-input"><span>验证码</span>
+          <input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 位数字">
+        </label>
+        <button type="button" class="btn ghost" id="send-code">获取验证码</button>
+      </div>
+    </div>
+
+    <p class="form-err" id="auth-err"></p>
+    <button class="btn primary btn-wide" id="auth-submit" type="submit">登录 / 进入</button>
+    <p class="auth-alt" id="auth-alt"></p>
+  </form>
+</main>
+
+<!-- 主界面 -->
+<div id="app" class="app hidden">
+  <aside class="rail" id="rail">
+    <div class="rail-top">
+      <div class="brand"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#07c160"/><path d="M20 40c0-9 5-14 12-14s12 5 12 14" stroke="#ffffff" stroke-width="5" fill="none" stroke-linecap="round"/></svg><span class="brand-name">WeTalk</span></div>
+      <button class="icon-btn rail-close" id="rail-close" aria-label="关闭频道栏">×</button>
+    </div>
+    <div class="rail-label">频道</div>
+    <nav class="channels" id="channels"></nav>
+    <button class="rail-add" id="add-channel">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>新建频道
+    </button>
+    <div class="rail-bottom">
+      <button class="rail-link" id="open-search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3 3"/></svg>搜索
+      </button>
+      <button class="rail-link" id="open-digest">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.2h11v8H2.5z"/><path d="m2.5 4.8 5.5 4 5.5-4"/></svg><span id="digest-label">订阅日报</span>
+      </button>
+      <button class="rail-link" id="open-members">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="6" r="2.6"/><path d="M2 13.4c0-2.2 1.8-3.6 4-3.6s4 1.4 4 3.6"/><path d="M11 5.2a2.4 2.4 0 0 1 0 4.6M12 10.4c1.4.4 2.3 1.5 2.3 3"/></svg>成员
+      </button>
+      <button class="rail-link" id="open-site-settings" hidden>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4"/></svg>站点设置
+      </button>
+      <div class="me-mini" id="me-mini"></div>
+    </div>
+  </aside>
+
+  <section class="list" id="list">
+    <header class="list-head" id="list-head"></header>
+    <div class="topics" id="topics"></div>
+  </section>
+
+  <main class="chat" id="chat">
+    <header class="chat-head" id="chat-head"></header>
+    <div class="messages" id="messages"></div>
+    <div class="readonly-note hidden" id="readonly-note"></div>
+    <div class="composer-wrap hidden" id="composer-wrap">
+      <div class="composer-resize" id="composer-resize" title="拖动调整输入框高度"><span></span></div>
+      <div class="pending hidden" id="pending"></div>
+      <form class="composer" id="composer">
+        <textarea id="input" rows="1" placeholder="说点什么…（Enter 发送，Shift+Enter 换行，$x^2$ 写公式）"></textarea>
+        <div class="composer-bar">
+          <label class="attach-btn" title="添加文件 / 图片">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+            <input type="file" id="file-input" multiple hidden>
+          </label>
+          <span class="hint">可拖入文件、粘贴截图</span>
+          <button class="btn primary" id="send" type="submit">发送</button>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+
+<div class="backdrop" id="backdrop"></div>
+<div class="lightbox hidden" id="lightbox" role="dialog" aria-label="图片预览">
+  <button type="button" class="lightbox-close" id="lightbox-close" aria-label="关闭">×</button>
+  <img alt="">
+  <p class="lightbox-hint">点任意处或按 Esc 关闭</p>
+</div>
+<div class="modal hidden" id="modal"></div>
+<div class="toast" id="toast"></div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
