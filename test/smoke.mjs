@@ -698,6 +698,7 @@ async function main() {
     ok(res.status === 200, `GET ${p}`);
   }
   ok((await (await fetch(BASE + '/')).text()).includes('id="palette-btn"'), '首页带配色按钮');
+  ok((await (await fetch(BASE + '/app.js')).text()).includes('unreadChannelCount'), '标题栏带未读计数');
   ok(
     (await (await fetch(BASE + '/style.css')).text()).includes('[data-palette="blue"]'),
     '样式表里有多套配色',

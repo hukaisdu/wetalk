@@ -473,6 +473,7 @@ function markChannelSeen(channel, lastId) {
     state.seen[key] = last;
     saveSeen();
     renderRail();
+    updateTitle();
   }
 }
 
@@ -592,12 +593,26 @@ function sortChannels() {
   });
 }
 
+// 标签页标题上的未读数：有几个频道有新消息。切到别的标签页也看得见，
+// 比侧栏那个小圆点更容易被注意到。
+function unreadChannelCount() {
+  return (state.channels ?? []).filter(
+    (c) => !c.archivedAt && (c.lastMessageId ?? 0) > (state.seen[`c:${c.id}`] ?? 0),
+  ).length;
+}
+
+function updateTitle() {
+  const name = state.site?.name || 'WeTalk';
+  const n = state.user ? unreadChannelCount() : 0;
+  document.title = n ? `(${n}) ${name}` : name;
+}
+
 function applySiteInfo() {
   const site = state.site ?? {};
   document.querySelectorAll('.brand-name').forEach((el) => {
     el.textContent = site.name || 'WeTalk';
   });
-  if (site.name) document.title = site.name;
+  updateTitle();
   if (els.openSiteSettings) els.openSiteSettings.hidden = !state.user?.isOwner;
   // 侧栏底部的外链：地址在站点设置里填，留空就不显示
   const home = /^https?:\/\//i.test(site.homeUrl ?? '') ? site.homeUrl : '';
@@ -2078,6 +2093,7 @@ function handleEvent(d) {
         showMentionPopup(d);
       }
       renderRail();
+      updateTitle();
       break;
     }
     case 'message-update':
