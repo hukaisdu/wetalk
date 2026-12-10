@@ -289,6 +289,18 @@ User=wetalk
 WantedBy=multi-user.target
 ```
 
+### 升级
+
+把部署目录放成仓库的检出，升级就是拉代码加重启。数据目录（`data/` 或 `WETALK_DATA_DIR`）不在仓库里，不会被覆盖：
+
+```bash
+cd /srv/wetalk
+git pull --ff-only
+sudo systemctl restart wetalk
+```
+
+新加的字段会在启动时自动补列（`src/db.mjs` 的 `ensureColumn`）；改列名、删列、回填数据这类要自己写迁移。升级前跑一次 `npm run backup` 更稳。
+
 ## 代码结构
 
 ```
@@ -310,7 +322,7 @@ NOTATION.md      名词表：channel / topic / message / attachment 与接口约
 npm test
 ```
 
-会起一个临时服务、用完即删，覆盖注册登录、白名单与角色、频道话题消息、Markdown 与公式、引用、编辑、上传下载、SVG 不内联、SSE 推送、搜索、日报、`@ai`、站点设置、权限与路径穿越。当前 151 项全过。
+会起一个临时服务、用完即删，覆盖注册登录、白名单与角色、频道话题消息、Markdown 与公式、引用、编辑、上传下载、SVG 不内联、SSE 推送、搜索、日报、`@ai`、站点设置、权限与路径穿越。当前 155 项全过。
 
 ## 已知边界
 
