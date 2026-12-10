@@ -656,6 +656,42 @@ async function main() {
   r = await call('PUT', '/api/admin/settings', { settings: { 'site.homeUrl': '' } }, adminToken);
   ok(r.status === 200, '外链可以清空');
 
+  console.log('\n站长只给真人');
+  const { DatabaseSync } = await import('node:sqlite');
+  let tdb = new DatabaseSync(path.join(DATA, 'wetalk.db'));
+  // 模拟老库：seed 出来的演示账号持有站长，真人账号有自己的邮箱
+  tdb
+    .prepare(
+      "INSERT INTO users (username, display_name, pw_salt, pw_hash, is_admin, is_owner, created_at) VALUES ('demo-owner', '演示站长', '', '', 1, 1, ?)",
+    )
+    .run(Date.now() - 10_000);
+  tdb
+    .prepare(
+      "INSERT INTO users (username, display_name, pw_salt, pw_hash, is_admin, created_at, email) VALUES ('real-demo', '真人', '', '', 0, ?, 'real-demo@test.local')",
+    )
+    .run(Date.now() - 5_000);
+  tdb.close();
+
+  // 第二个实例在同一份数据上启动，会跑一次启动检查；看完就关掉
+  const SIDE = PORT + 137;
+  const side = spawn(process.execPath, ['src/server.mjs'], {
+    env: { ...process.env, PORT: String(SIDE), HOST: '127.0.0.1', WETALK_DATA_DIR: DATA },
+    stdio: 'ignore',
+  });
+  for (let i = 0; i < 60; i++) {
+    try {
+      if ((await fetch(`http://127.0.0.1:${SIDE}/api/health`)).ok) break;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  side.kill();
+
+  tdb = new DatabaseSync(path.join(DATA, 'wetalk.db'));
+  const owner = tdb.prepare('SELECT username, email FROM users WHERE is_owner = 1').get();
+  tdb.close();
+  ok(owner?.username !== 'demo-owner', '演示账号占着的站长会被移交出去');
+  ok(!!owner?.email, '站长落在有邮箱的真人身上');
+
   console.log('\n静态资源');
   for (const p of ['/', '/app.js', '/style.css', '/vendor/katex/katex.min.js', '/vendor/katex/fonts/KaTeX_Main-Regular.woff2']) {
     const res = await fetch(BASE + p);

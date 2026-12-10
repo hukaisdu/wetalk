@@ -786,6 +786,7 @@ add('POST', '/api/auth/email/login', async (ctx) => {
   let user = get('SELECT * FROM users WHERE email = ?', email);
   if (!user) {
     const count = get("SELECT COUNT(*) AS n FROM users WHERE username <> 'ai'").n;
+    const ownerless = !get('SELECT id FROM users WHERE is_owner = 1');
     const gated = whitelistActive();
     if (gated && !get('SELECT * FROM invites WHERE email = ?', email)) {
       throw httpError(403, '这个邮箱不在白名单里，请让管理员邀请');
@@ -799,8 +800,8 @@ add('POST', '/api/auth/email/login', async (ctx) => {
        VALUES (?, ?, '', '', ?, ?, ?, ?)`,
       username,
       base,
-      count === 0 ? 1 : 0,
-      count === 0 ? 1 : 0,
+      count === 0 || ownerless ? 1 : 0,
+      ownerless ? 1 : 0,
       Date.now(),
       email,
     );
@@ -1899,6 +1900,26 @@ function ensureBotUser() {
   return get('SELECT * FROM users WHERE username = ?', AI_HANDLE);
 }
 
+// 站长只能是有邮箱的真人：邮箱只有走验证码登录才会写进库，所以它是「真人登录过」的可靠标记。
+// 老库里如果演示账号（seed 出来的历史作者）占着站长，这里移交给最早的真人；一个真人都没有就先空着，
+// 等第一个用邮箱登录的人接手。
+function ensureRealOwner() {
+  const owner = get('SELECT id, email FROM users WHERE is_owner = 1');
+  if (owner?.email) return owner;
+  const real = get(
+    "SELECT id FROM users WHERE username <> 'ai' AND email IS NOT NULL ORDER BY created_at, id LIMIT 1",
+  );
+  if (!real) return null;
+  if (owner) {
+    run('UPDATE users SET is_owner = 0 WHERE id = ?', owner.id);
+    console.log(`站长从演示账号移交给真人（id ${real.id}）：演示账号登不进来，没法管理站点。`);
+  } else {
+    console.log(`已把最早的真人成员设为站长（id ${real.id}）`);
+  }
+  run('UPDATE users SET is_owner = 1, is_admin = 1 WHERE id = ?', real.id);
+  return get('SELECT id, email FROM users WHERE id = ?', real.id);
+}
+
 const AI_PROMPT =
   `你是课题组论坛 WeTalk 里的助手，名字叫${AI_NAME}，用中文回答。` +
   '直接给结论，再给必要的解释；控制在 400 字以内。' +
@@ -2274,13 +2295,7 @@ server.listen(PORT, HOST, () => {
   console.log(`数据目录      ${DATA_DIR}`);
   const inviteCount = get('SELECT COUNT(*) AS n FROM invites').n;
   ensureBotUser();
-  if (!get('SELECT id FROM users WHERE is_owner = 1')) {
-    const first = get("SELECT id FROM users WHERE username <> 'ai' ORDER BY created_at, id LIMIT 1");
-    if (first) {
-      run('UPDATE users SET is_owner = 1, is_admin = 1 WHERE id = ?', first.id);
-      console.log(`已把最早的成员设为站长（id ${first.id}）`);
-    }
-  }
+  ensureRealOwner();
   setSmtpOverride(mailConfigFromSite());
   armArchiveTimer();
   armDigestTimer();
