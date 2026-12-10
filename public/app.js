@@ -65,6 +65,7 @@ const state = {
   editing: null,
   expanded: new Set(),
   seen: {},
+  unreadFrom: 0,   // 刚进话题时“上次读到哪条”，渲染完清掉
   es: null,
   wasDown: false,
   sending: false,
@@ -808,7 +809,9 @@ async function openTopic(topicId, token = routeToken, force = false) {
   state.composerRoot = null;
   state.composerDraft = '';
   state.inlineFiles = [];
+  state.unreadFrom = state.seen[`t:${topicId}`] ?? 0;
   renderChat();
+  state.unreadFrom = 0;
   renderTopics(); // 列表在这里重画，选中态才跟得上
   const draft = loadDraft(topicId);
   if (draft) {
@@ -938,7 +941,11 @@ function renderChat() {
       : '这个话题已归档，只读。创建者或管理员可以取消归档。';
   }
   showComposer(!ro);
-  requestAnimationFrame(() => scrollToBottom(true));
+  requestAnimationFrame(() => {
+    const fresh = els.messages.querySelector('.msg.fresh');
+    if (fresh) fresh.scrollIntoView({ block: 'center' });
+    else scrollToBottom(true);
+  });
 }
 
 // ------------------------------------------------------------ 对话块
@@ -1011,7 +1018,7 @@ function blockHtml(root, replies, { forceOpen = false } = {}) {
   const collapsed = forceOpen ? false : collapsedFor(root.id, replies.length);
   const last = replies[replies.length - 1]?.createdAt ?? null;
   return `<div class="block${collapsed ? ' collapsed' : ''}${replies.length ? '' : ' no-replies'}" data-block="${root.id}">
-    <div class="block-body">${replies.map(replyHtml).join('')}</div>
+    <div class="block-body">${replies.map((r) => replyHtml(r, { fresh: state.unreadFrom > 0 && r.id > state.unreadFrom })).join('')}</div>
     ${composing ? composerHtml(root) : ''}
     <div class="block-foot">
       ${replies.length ? `<button type="button" class="block-toggle" data-act="toggle-replies" data-root="${root.id}" aria-expanded="${!collapsed}">
@@ -1084,12 +1091,13 @@ function listHtml(list) {
     }
     const under = replies.get(m.id) ?? [];
     const openHere = state.composerRoot === m.id;
-    out += msgHtml(m) + (under.length || openHere ? blockHtml(m, under) : '');
+    const hasFresh = state.unreadFrom > 0 && under.some((r) => r.id > state.unreadFrom);
+    out += msgHtml(m) + (under.length || openHere ? blockHtml(m, under, { forceOpen: hasFresh }) : '');
   }
   return out;
 }
 
-function replyHtml(m) {
+function replyHtml(m, { fresh = false } = {}) {
   const deleted = !!m.deletedAt;
   const who = m.user?.displayName ?? '（已注销）';
   const own = m.user?.id === state.user?.id;
@@ -1104,7 +1112,7 @@ function replyHtml(m) {
   else body = `<div class="msg-body${folded ? ' is-quiet' : ''}">${m.html || ''}</div>`;
 
   const canEdit = own && !deleted;
-  return `<article class="msg sub" data-msg="${m.id}">
+  return `<article class="msg sub${fresh ? ' fresh' : ''}" data-msg="${m.id}">
     ${avatarHtml(m.user ?? who)}
     <div class="msg-main">
       <div class="msg-head">

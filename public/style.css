@@ -621,6 +621,13 @@ svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width:
 .block-toggle .chev { flex: none; transition: transform .15s; }
 .block.collapsed .block-toggle .chev { transform: rotate(-90deg); }
 .block-toggle .cnt { flex: none; color: var(--accent-d); font-weight: 600; }
+
+/* 上次看过之后新到的回复：进话题时块会展开，这几条用浅底 + 左侧竖线标出来 */
+.msg.fresh {
+  border-radius: 8px;
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .block.has-new .cnt::before {
   content: '';
   display: inline-block;
