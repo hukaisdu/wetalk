@@ -16,9 +16,6 @@
   --muted: #667085;
   --line: #e5e7ea;
   --line-strong: #d6dade;
-  --accent: #07c160;
-  --accent-d: #059a4c;    /* 浅底上的绿字，保证对比度 */
-  --accent-soft: #e8f7ee;
   --code-bg: #f4f5f7;
   --danger: #fa5151;
   --on-accent: #ffffff;
@@ -27,6 +24,18 @@
   --shadow-sm: 0 1px 3px rgba(16, 24, 40, .08);
   --shadow-lg: 0 20px 60px rgba(16, 24, 40, .16);
 }
+
+/* ---------------------------------------------------------------- 配色
+   强调色三件套按站点区分：<html data-palette="…">。默认微信绿。
+   画布、面板、线条保持中性灰，只换强调色，对比度不用重算。 */
+:root, :root[data-palette="green"] { --accent: #07c160; --accent-d: #059a4c; --accent-soft: #e8f7ee; }
+:root[data-palette="blue"]          { --accent: #1f6feb; --accent-d: #1858c9; --accent-soft: #e8f0fe; }
+:root[data-palette="violet"]        { --accent: #7c5cff; --accent-d: #6445e0; --accent-soft: #efecff; }
+:root[data-palette="amber"]         { --accent: #c2410c; --accent-d: #9a3412; --accent-soft: #fdeee4; }
+:root[data-palette="cyan"]          { --accent: #0e7490; --accent-d: #155e75; --accent-soft: #e3f5f9; }
+
+/* 品牌方块跟着强调色走（内联 fill 是表现属性，CSS 能盖住） */
+.brand-mark rect { fill: var(--accent); }
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; }

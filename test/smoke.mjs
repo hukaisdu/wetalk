@@ -697,6 +697,11 @@ async function main() {
     const res = await fetch(BASE + p);
     ok(res.status === 200, `GET ${p}`);
   }
+  ok((await (await fetch(BASE + '/')).text()).includes('id="palette-btn"'), '首页带配色按钮');
+  ok(
+    (await (await fetch(BASE + '/style.css')).text()).includes('[data-palette="blue"]'),
+    '样式表里有多套配色',
+  );
   const trav = await fetch(`${BASE}/../package.json`);
   ok(trav.status === 404 || trav.status === 403, '挡住路径穿越');
 

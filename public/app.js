@@ -35,6 +35,8 @@ const els = {
   openSiteSettings: $('#open-site-settings'),
   openDigest: $('#open-digest'),
   railHome: $('#rail-home'),
+  paletteBtn: $('#palette-btn'),
+  paletteLabel: $('#palette-label'),
   digestLabel: $('#digest-label'),
   modal: $('#modal'),
   toast: $('#toast'),
@@ -160,6 +162,43 @@ function plainPreview(body, max = 110) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, max);
+}
+
+// ------------------------------------------------------------ 配色
+// 每个浏览器记一套强调色，localStorage 本来就按域名隔离——同一个账号在几个站点
+// 上可以各自不同，用来一眼分清是哪个站。默认微信绿。
+const PALETTES = [
+  ['green', '微信绿'],
+  ['blue', '蓝'],
+  ['violet', '紫'],
+  ['amber', '橙'],
+  ['cyan', '青'],
+];
+const PALETTE_KEY = 'wetalk.ui.palette.v1';
+const paletteName = (key) => PALETTES.find(([k]) => k === key)?.[1] ?? PALETTES[0][1];
+
+function readPalette() {
+  const saved = localStorage.getItem(PALETTE_KEY);
+  return PALETTES.some(([k]) => k === saved) ? saved : 'green';
+}
+
+function applyPalette(key) {
+  document.documentElement.dataset.palette = key;
+  const name = paletteName(key);
+  if (els.paletteLabel) els.paletteLabel.textContent = `配色 · ${name}`;
+  if (els.paletteBtn) els.paletteBtn.title = `切换配色（当前：${name}）`;
+  // 手机浏览器地址栏的颜色跟着变
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+  if (meta && accent) meta.content = accent;
+}
+
+function cyclePalette() {
+  const now = readPalette();
+  const next = PALETTES[(PALETTES.findIndex(([k]) => k === now) + 1) % PALETTES.length][0];
+  localStorage.setItem(PALETTE_KEY, next);
+  applyPalette(next);
+  toast(`配色：${paletteName(next)}`);
 }
 
 function toast(message) {
@@ -393,6 +432,9 @@ els.openDigest.addEventListener('click', async () => {
     toast(err.message);
   }
 });
+
+applyPalette(readPalette());
+els.paletteBtn.addEventListener('click', cyclePalette);
 
 els.meMini.addEventListener('click', async (e) => {
   if (e.target.closest('[data-act="logout"]')) {
