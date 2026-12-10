@@ -168,6 +168,7 @@ svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width:
 }
 .rail-link:hover { background: var(--rail-hover); color: var(--ink); }
 .rail-link.on { color: var(--accent-d); }
+.rail-link-ext { text-decoration: none; }
 .rail-link.on:hover { background: var(--accent-soft); }
 .me-mini { display: flex; align-items: center; gap: 8px; padding: 10px 9px 2px; font-size: 13px; }
 .me-mini { cursor: pointer; }

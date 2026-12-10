@@ -235,6 +235,8 @@ function filesOf(messageId) {
 
 const SITE_DEFAULTS = () => ({
   'site.name': 'WeTalk',
+  'site.homeName': '',
+  'site.homeUrl': '',
   'site.baseUrl': (process.env.WETALK_BASE_URL ?? '').replace(/\/$/, ''),
   'mail.host': process.env.WETALK_SMTP_HOST ?? '',
   'mail.port': Number(process.env.WETALK_SMTP_PORT ?? 0) || 465,
@@ -552,8 +554,11 @@ add('GET', '/api/health', (_ctx) => json(_ctx.res, 200, { ok: true, name: 'wetal
 add('GET', '/api/state', (ctx) => {
   const setupRequired = get("SELECT COUNT(*) AS n FROM users WHERE username <> 'ai'").n === 0;
   const siteCfg = siteConfig();
+  const homeUrl = String(siteCfg['site.homeUrl'] ?? '').trim();
   const siteInfo = {
     name: String(siteCfg['site.name'] ?? 'WeTalk'),
+    homeName: String(siteCfg['site.homeName'] ?? '').trim(),
+    homeUrl: /^https?:\/\//i.test(homeUrl) ? homeUrl : '',
     quietHours: Number(siteCfg['ui.quietHours']) || 24,
     maxUploadMb: Number(siteCfg['limits.maxUploadMb']) || 60,
   };
@@ -881,6 +886,8 @@ add('GET', '/api/admin/settings', (ctx) => {
   json(ctx.res, 200, {
     settings: {
       'site.name': c['site.name'],
+      'site.homeName': c['site.homeName'],
+      'site.homeUrl': c['site.homeUrl'],
       'site.baseUrl': c['site.baseUrl'],
       'mail.host': c['mail.host'],
       'mail.port': c['mail.port'],
@@ -911,6 +918,17 @@ add('PUT', '/api/admin/settings', async (ctx) => {
   for (const [k, v] of Object.entries(body?.settings ?? {})) {
     if (k === 'mail.pass' || k === 'ai.key') {
       if (typeof v === 'string' && v.length) patch[k] = v;
+      continue;
+    }
+    // 侧栏外链只认 http(s)，否则留空；免得一个手滑把 javascript: 写进链接
+    if (k === 'site.homeUrl') {
+      const url = String(v ?? '').trim();
+      if (url && !/^https?:\/\//i.test(url)) throw httpError(400, '外链地址要以 http:// 或 https:// 开头');
+      patch[k] = url;
+      continue;
+    }
+    if (k === 'site.homeName') {
+      patch[k] = String(v ?? '').trim().slice(0, 40);
       continue;
     }
     if (v === undefined) continue;

@@ -34,6 +34,7 @@ const els = {
   openMembers: $('#open-members'),
   openSiteSettings: $('#open-site-settings'),
   openDigest: $('#open-digest'),
+  railHome: $('#rail-home'),
   digestLabel: $('#digest-label'),
   modal: $('#modal'),
   toast: $('#toast'),
@@ -556,6 +557,20 @@ function applySiteInfo() {
   });
   if (site.name) document.title = site.name;
   if (els.openSiteSettings) els.openSiteSettings.hidden = !state.user?.isOwner;
+  // 侧栏底部的外链：地址在站点设置里填，留空就不显示
+  const home = /^https?:\/\//i.test(site.homeUrl ?? '') ? site.homeUrl : '';
+  if (els.railHome) {
+    els.railHome.hidden = !home;
+    if (home) {
+      const label = site.homeName || home.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+      els.railHome.href = home;
+      els.railHome.textContent = label;
+      els.railHome.title = label;
+    } else {
+      els.railHome.removeAttribute('href');
+      els.railHome.textContent = '';
+    }
+  }
 }
 
 function renderRail() {
@@ -2615,6 +2630,8 @@ async function openSiteSettings() {
     <div class="ss-group"><div class="ss-head">站点</div>
       ${field('站点名', 'site.name', g['site.name'])}
       ${field('对外地址（邮件里的链接用它）', 'site.baseUrl', g['site.baseUrl'], { ph: 'https://chat.example.com' })}
+      ${field('侧栏外链名称（留空不显示）', 'site.homeName', g['site.homeName'], { ph: '实验室主页' })}
+      ${field('侧栏外链地址', 'site.homeUrl', g['site.homeUrl'], { ph: 'https://example.org/' })}
     </div>
 
     <div class="ss-group"><div class="ss-head">邮件 ${data.mailReady ? '<span class="ss-ok">已配置</span>' : '<span class="ss-bad">未配置</span>'}</div>

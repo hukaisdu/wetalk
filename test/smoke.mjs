@@ -639,6 +639,22 @@ async function main() {
   r = await call('GET', '/api/admin/settings', undefined, adminToken);
   ok(r.data.settings['digest.hour'] === 20, '改动生效');
   await call('PUT', '/api/admin/settings', { settings: { 'digest.hour': 21 } }, adminToken);
+  r = await call(
+    'PUT',
+    '/api/admin/settings',
+    { settings: { 'site.homeName': '实验室主页', 'site.homeUrl': 'https://example.org/' } },
+    adminToken,
+  );
+  ok(r.status === 200, '能存侧栏外链');
+  r = await call('GET', '/api/state', undefined, adminToken);
+  ok(
+    r.data.site.homeName === '实验室主页' && r.data.site.homeUrl === 'https://example.org/',
+    '侧栏外链随状态下发',
+  );
+  r = await call('PUT', '/api/admin/settings', { settings: { 'site.homeUrl': 'javascript:alert(1)' } }, adminToken);
+  ok(r.status === 400, '非 http(s) 外链被拒');
+  r = await call('PUT', '/api/admin/settings', { settings: { 'site.homeUrl': '' } }, adminToken);
+  ok(r.status === 200, '外链可以清空');
 
   console.log('\n静态资源');
   for (const p of ['/', '/app.js', '/style.css', '/vendor/katex/katex.min.js', '/vendor/katex/fonts/KaTeX_Main-Regular.woff2']) {
