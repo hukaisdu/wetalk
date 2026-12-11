@@ -3043,7 +3043,7 @@ async function openMembers() {
         tags = `${u.isAdmin ? '<span class="tag">管理员</span>' : ''}${u.canInvite ? '<span class="tag tag-wait">可邀请</span>' : ''}`;
       }
       const tagChips =
-        iAmAdmin && (state.tags ?? []).length
+        iAmAdmin && u.username !== 'ai' && (state.tags ?? []).length
           ? `<span class="tag-set">${state.tags
               .map(
                 (t) => `<button type="button" class="role-chip thin${(u.tagIds ?? []).includes(t.id) ? ' on' : ''}" data-tag="${t.id}" data-id="${u.id}">${esc(t.name)}</button>`,
@@ -3068,8 +3068,26 @@ async function openMembers() {
          <p class="muted" id="storage-line"></p>
        </div>`
     : '';
+  const tagAdmin = iAmAdmin
+    ? `<div class="tag-admin">
+         <p class="muted" style="margin:18px 0 8px">标签：给成员打上标签后，频道可以只让这些标签的人看到</p>
+         <div class="tag-row" id="tag-row">
+           ${(state.tags ?? [])
+             .map(
+               (t) => `<span class="tag-pill">${esc(t.name)}<button type="button" class="tag-del" data-del-tag="${t.id}" title="删掉这个标签">×</button></span>`,
+             )
+             .join('') || '<span class="muted">还没有标签</span>'}
+         </div>
+         <div class="invite-add" style="margin-top:8px">
+           <input id="tag-name" placeholder="新标签名，比如 审批组" maxlength="40">
+           <button type="button" class="btn primary small" data-act="add-tag">新建标签</button>
+         </div>
+         <p class="form-err" id="tag-err"></p>
+       </div>`
+    : '';
   openModal(`<h2>成员（${state.members.length}）</h2>
     <ul class="member-list">${rows}</ul>
+    ${tagAdmin}
     ${invite}
     <div class="modal-actions">
       <button type="button" class="btn ghost" data-act="my-profile">我的名片</button>
@@ -3115,6 +3133,38 @@ async function openMembers() {
         closeModal();
         openMembers();
         toast('已更新角色');
+      } catch (e2) {
+        toast(e2.message);
+      }
+      return;
+    }
+    if (e.target.closest('[data-act="add-tag"]')) {
+      const input = els.modal.querySelector('#tag-name');
+      const err = els.modal.querySelector('#tag-err');
+      const name = (input?.value ?? '').trim();
+      if (!name) {
+        if (err) err.textContent = '先填标签名';
+        return;
+      }
+      try {
+        await api('POST', '/api/tags', { name });
+        state.tags = null;
+        closeModal();
+        openMembers();
+        toast('标签已创建');
+      } catch (e2) {
+        if (err) err.textContent = e2.message;
+      }
+      return;
+    }
+    const delTag = e.target.closest('[data-del-tag]');
+    if (delTag) {
+      try {
+        await api('DELETE', `/api/tags/${delTag.dataset.delTag}`);
+        state.tags = null;
+        closeModal();
+        openMembers();
+        toast('标签已删除');
       } catch (e2) {
         toast(e2.message);
       }
