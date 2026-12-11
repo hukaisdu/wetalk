@@ -3038,7 +3038,7 @@ async function openMembers() {
         tags = '<span class="tag owner-chip">站长</span>';
       } else if (iAmAdmin) {
         tags = `<button type="button" class="role-chip${u.isAdmin ? ' on' : ''}" data-role="admin" data-id="${u.id}">管理员</button>
-           <button type="button" class="role-chip${u.canInvite ? ' on' : ''}${u.isAdmin ? ' locked' : ''}" data-role="invite" data-id="${u.id}" ${u.isAdmin ? 'disabled title="管理员默认可以邀请"' : ''}>可邀请</button>`;
+           <button type="button" class="role-chip${u.canInvite ? ' on' : ''}${u.isAdmin ? ' locked' : ''}" data-role="invite" data-id="${u.id}" title="${u.isAdmin ? '管理员默认可以邀请' : ''}">可邀请</button>`;
       } else {
         tags = `${u.isAdmin ? '<span class="tag">管理员</span>' : ''}${u.canInvite ? '<span class="tag tag-wait">可邀请</span>' : ''}`;
       }
@@ -3049,7 +3049,7 @@ async function openMembers() {
               .map((t) => {
                 const on = (u.tagIds ?? []).includes(t.id);
                 const locked = u.isOwner || u.isAdmin;
-                return `<button type="button" class="role-chip thin${on ? ' on' : ''}${locked ? ' locked' : ''}" data-tag="${t.id}" data-id="${u.id}" ${locked ? 'disabled title="管理员始终可见，标签对它无效"' : ''}>${esc(t.name)}</button>`;
+                return `<button type="button" class="role-chip thin${on ? ' on' : ''}${locked ? ' locked' : ''}" data-tag="${t.id}" data-id="${u.id}" title="${locked ? '管理员始终可见，标签对它无效' : ''}">${esc(t.name)}</button>`;
               })
               .join('')}</span>`
           : '';
@@ -3112,6 +3112,10 @@ async function openMembers() {
       const tagId = Number(tagChip.dataset.tag);
       const member = state.members.find((m) => m.id === id);
       if (!member) return;
+      if (member.isAdmin || member.isOwner) {
+        toast('管理员和站长始终可见，不需要标签；先取消管理员再打标签');
+        return;
+      }
       const next = new Set(member.tagIds ?? []);
       if (next.has(tagId)) next.delete(tagId);
       else next.add(tagId);
@@ -3128,6 +3132,10 @@ async function openMembers() {
       const id = Number(chip.dataset.id);
       const member = state.members.find((m) => m.id === id);
       if (!member) return;
+      if (chip.dataset.role === 'invite' && member.isAdmin) {
+        toast('管理员默认就可以邀请，不需要单独勾');
+        return;
+      }
       const body = chip.dataset.role === 'admin'
         ? { admin: !member.isAdmin }
         : { invite: !member.canInvite };
