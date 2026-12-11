@@ -420,6 +420,16 @@ async function main() {
   r = await call('POST', `/api/topics/${topicId}/messages`, { body: '恢复后可以发' }, adminToken);
   ok(r.status === 200, '取消归档后能继续发');
 
+  console.log('\n删根消息连带回复');
+  const root = await call('POST', `/api/topics/${topicId}/messages`, { body: '根消息' }, adminToken);
+  const reply = await call('POST', `/api/topics/${topicId}/messages`, { body: '回复内容', reply_to: root.data.message.id }, adminToken);
+  ok(reply.status === 200, '回复发得出去');
+  r = await call('DELETE', `/api/messages/${root.data.message.id}`, undefined, adminToken);
+  ok(r.status === 200 && r.data.deleted.includes(reply.data.message.id), '删根消息时带上回复');
+  r = await call('GET', `/api/topics/${topicId}`, undefined, adminToken);
+  const tomb = r.data.messages.find((m) => m.id === reply.data.message.id);
+  ok(tomb && tomb.deletedAt && tomb.body === '', '回复变成墓碑，内容清空');
+
   console.log('\n角色与邀请权限');
   r = await call('PATCH', `/api/users/${bobId}/role`, { admin: true, invite: false }, adminToken);
   ok(r.status === 200 && r.data.isAdmin === true && r.data.canInvite === true, '勾上管理员就等于可邀请');

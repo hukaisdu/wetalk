@@ -1832,16 +1832,31 @@ add('DELETE', '/api/messages/:id', (ctx) => {
   if (!row) throw httpError(404, '消息不存在');
   if (row.user_id !== ctx.user.id && !ctx.user.isAdmin) throw httpError(403, '只能删除自己的消息');
   assertTopicWritable(row.topic_id, ctx.user);
-  const gone = all('SELECT sha256 FROM files WHERE message_id = ?', row.id);
-  run('DELETE FROM files WHERE message_id = ?', row.id);
-  for (const f of gone) dropBlobIfUnused(f.sha256);
-  run('UPDATE messages SET deleted_at = ?, body = ? WHERE id = ?', Date.now(), '', row.id);
-  run('DELETE FROM links WHERE from_message = ?', row.id);
-  run('UPDATE topics SET post_count = MAX(post_count - 1, 0) WHERE id = ?', row.topic_id);
+  // 删一条根消息，它下面的回复一起变成墓碑（内容清掉，但保留"这条消息已删除"的痕迹）
+  const ids = [row.id];
+  for (let i = 0; i < ids.length; i++) {
+    for (const r of all('SELECT id FROM messages WHERE reply_to = ?', ids[i])) {
+      if (!ids.includes(r.id)) ids.push(r.id);
+    }
+  }
+  const now = Date.now();
+  for (const id of ids) {
+    const gone = all('SELECT sha256 FROM files WHERE message_id = ?', id);
+    run('DELETE FROM files WHERE message_id = ?', id);
+    for (const f of gone) dropBlobIfUnused(f.sha256);
+    const had = get('SELECT deleted_at FROM messages WHERE id = ?', id);
+    run('UPDATE messages SET deleted_at = ?, body = ? WHERE id = ?', now, '', id);
+    run('DELETE FROM links WHERE from_message = ?', id);
+    if (had && !had.deleted_at) {
+      run('UPDATE topics SET post_count = MAX(post_count - 1, 0) WHERE id = ?', row.topic_id);
+    }
+  }
   const topic = get('SELECT channel_id FROM topics WHERE id = ?', row.topic_id);
-  broadcast({ type: 'message-delete', topicId: row.topic_id, channelId: topic.channel_id, messageId: row.id });
+  for (const id of ids) {
+    broadcast({ type: 'message-delete', topicId: row.topic_id, channelId: topic.channel_id, messageId: id });
+  }
   broadcast({ type: 'topics', channelId: topic.channel_id });
-  json(ctx.res, 200, { ok: true });
+  json(ctx.res, 200, { ok: true, deleted: ids });
 });
 
 add('POST', '/api/topics/:id/move', async (ctx) => {
