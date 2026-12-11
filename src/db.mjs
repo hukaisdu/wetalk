@@ -80,9 +80,10 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS tags (
-    id    INTEGER PRIMARY KEY,
-    name  TEXT    NOT NULL UNIQUE,
-    color TEXT
+    id        INTEGER PRIMARY KEY,
+    name      TEXT    NOT NULL UNIQUE,
+    color     TEXT,
+    is_public INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS user_tags (
@@ -171,6 +172,7 @@ ensureColumn('users', 'bio', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('users', 'email', 'TEXT');
 ensureColumn('users', 'can_invite', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('users', 'is_owner', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('tags', 'is_public', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('users', 'digest_subscribed', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('messages', 'via', 'TEXT');
 ensureColumn('messages', 'mentions', 'TEXT');

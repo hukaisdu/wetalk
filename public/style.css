@@ -508,6 +508,7 @@ svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width:
   color: var(--accent-d);
   font-size: 12px;
 }
+.tag-pill.pub { background: var(--line); color: var(--muted); }
 .tag-del { border: 0; background: none; color: inherit; font-size: 14px; line-height: 1; padding: 0 3px; cursor: pointer; opacity: .7; }
 .tag-del:hover { opacity: 1; }
 .tag-set { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-left: 4px; }

@@ -333,6 +333,7 @@ function canSeeChannel(user, channelId) {
   if (ch && ch.created_by === user.id) return true; // 自己建的频道自己总能看到
   const need = channelTagIds(channelId);
   if (!need.length) return false; // 没挂标签 = 只有站长和管理员可见
+  if (need.some((id) => get('SELECT is_public FROM tags WHERE id = ?', id)?.is_public)) return true; // 「所有人」标签
   const mine = userTagIds(user.id);
   return need.some((t) => mine.has(t));
 }
@@ -1174,7 +1175,7 @@ add('POST', '/api/logout', (ctx) => {
 }, { public: true });
 
 add('GET', '/api/tags', (ctx) => {
-  json(ctx.res, 200, { tags: all('SELECT id, name, color FROM tags ORDER BY name') });
+  json(ctx.res, 200, { tags: all('SELECT id, name, color, is_public FROM tags ORDER BY is_public DESC, name') });
 });
 
 add('POST', '/api/tags', async (ctx) => {
@@ -1183,8 +1184,9 @@ add('POST', '/api/tags', async (ctx) => {
   const name = text(body.name, 40);
   if (!name) throw httpError(400, '标签名不能为空');
   if (get('SELECT id FROM tags WHERE name = ?', name)) throw httpError(409, '这个标签已经存在');
-  const info = run('INSERT INTO tags (name) VALUES (?)', name);
-  json(ctx.res, 200, { tag: { id: Number(info.lastInsertRowid), name, color: null } });
+  const isPublic = body.public === true ? 1 : 0;
+  const info = run('INSERT INTO tags (name, is_public) VALUES (?, ?)', name, isPublic);
+  json(ctx.res, 200, { tag: { id: Number(info.lastInsertRowid), name, color: null, is_public: isPublic } });
 });
 
 add('DELETE', '/api/tags/:id', (ctx) => {

@@ -3045,6 +3045,7 @@ async function openMembers() {
       const tagChips =
         iAmAdmin && u.username !== 'ai' && (state.tags ?? []).length
           ? `<span class="tag-set">${state.tags
+              .filter((t) => !t.is_public)
               .map((t) => {
                 const on = (u.tagIds ?? []).includes(t.id);
                 const locked = u.isOwner || u.isAdmin;
@@ -3076,7 +3077,7 @@ async function openMembers() {
          <div class="tag-row" id="tag-row">
            ${(state.tags ?? [])
              .map(
-               (t) => `<span class="tag-pill">${esc(t.name)}<button type="button" class="tag-del" data-del-tag="${t.id}" title="删掉这个标签">×</button></span>`,
+               (t) => `<span class="tag-pill${t.is_public ? ' pub' : ''}">${esc(t.name)}${t.is_public ? '（所有人）' : ''}<button type="button" class="tag-del" data-del-tag="${t.id}" title="删掉这个标签">×</button></span>`,
              )
              .join('') || '<span class="muted">还没有标签</span>'}
          </div>
@@ -3084,6 +3085,7 @@ async function openMembers() {
            <input id="tag-name" placeholder="新标签名，比如 审批组" maxlength="40">
            <button type="button" class="btn primary small" data-act="add-tag">新建标签</button>
          </div>
+         <label class="check-field" style="margin-top:6px"><input type="checkbox" id="tag-public"> <span>所有人自动拥有（用于公开频道，不用逐个勾人）</span></label>
          <p class="form-err" id="tag-err"></p>
        </div>`
     : '';
@@ -3149,7 +3151,8 @@ async function openMembers() {
         return;
       }
       try {
-        await api('POST', '/api/tags', { name });
+        const isPublic = !!els.modal.querySelector('#tag-public')?.checked;
+        await api('POST', '/api/tags', { name, public: isPublic });
         state.tags = null;
         closeModal();
         openMembers();

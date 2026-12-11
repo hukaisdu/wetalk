@@ -720,6 +720,14 @@ async function main() {
   ok(r.status === 200, '给频道挂标签');
   r = await call('GET', '/api/state', undefined, bobToken);
   ok(!r.data.channels.some((c) => c.id === secretId), '没有标签的人看不到这个频道');
+  r = await call('POST', '/api/tags', { name: '所有人', public: true }, adminToken);
+  const publicTag = r.data.tag.id;
+  r = await call('POST', '/api/channels', { name: '公开频道' }, adminToken);
+  const openId = r.data.id;
+  await call('PATCH', `/api/channels/${openId}/tags`, { tagIds: [publicTag] }, adminToken);
+  r = await call('GET', '/api/state', undefined, bobToken);
+  ok(r.data.channels.some((c) => c.id === openId), '挂「所有人」标签的频道谁都能看');
+
   r = await call('POST', '/api/channels', { name: '未挂标签的频道' }, adminToken);
   const untaggedId = r.data.id;
   r = await call('GET', '/api/state', undefined, bobToken);
