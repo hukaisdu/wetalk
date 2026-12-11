@@ -496,6 +496,7 @@ svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width:
 .quiet-expand:hover { color: var(--accent-d); }
 .role-chip.thin { padding: 1px 7px; font-size: 11px; border-radius: 999px; }
 .role-chip.locked { opacity: .45; cursor: not-allowed; }
+.role-chip[disabled] { cursor: default; }
 .tag-admin { border-top: 1px solid var(--line); margin-top: 14px; }
 .tag-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag-pill {

@@ -172,7 +172,7 @@ function currentUser(req) {
     avatarSha: row.avatar_sha ?? null,
     isAdmin: !!row.is_admin || !!row.is_owner,
     isOwner: !!row.is_owner,
-    canInvite: !!row.can_invite,
+    canInvite: !!(row.can_invite || row.is_admin),
     digest: !!row.digest_subscribed,
   };
 }
@@ -664,7 +664,7 @@ add('GET', '/api/state', (ctx) => {
     avatar: avatarUrl(u.id, u.avatar_sha),
     isAdmin: !!u.is_admin || !!u.is_owner,
     isOwner: !!u.is_owner,
-    canInvite: !!u.can_invite,
+    canInvite: !!(u.can_invite || u.is_admin),
     tagIds: all('SELECT tag_id FROM user_tags WHERE user_id = ?', u.id).map((r) => r.tag_id),
   }));
 
@@ -1348,7 +1348,8 @@ add('PATCH', '/api/users/:id/role', async (ctx) => {
   if (target.is_owner) throw httpError(403, '站长的角色不能改');
   const body = await readJson(ctx.req);
   const nextAdmin = body.admin === undefined ? !!target.is_admin : !!body.admin;
-  const nextInvite = body.invite === undefined ? !!target.can_invite : !!body.invite;
+  // 管理员本来就包含邀请权限，勾上管理员就等于勾上可邀请
+  const nextInvite = nextAdmin ? true : body.invite === undefined ? !!target.can_invite : !!body.invite;
   if (!!target.is_admin && !nextAdmin) {
     const admins = get('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1').n;
     if (admins <= 1) throw httpError(400, '至少留一个管理员');

@@ -3038,7 +3038,7 @@ async function openMembers() {
         tags = '<span class="tag owner-chip">站长</span>';
       } else if (iAmAdmin) {
         tags = `<button type="button" class="role-chip${u.isAdmin ? ' on' : ''}" data-role="admin" data-id="${u.id}">管理员</button>
-           <button type="button" class="role-chip${u.canInvite ? ' on' : ''}" data-role="invite" data-id="${u.id}">可邀请</button>`;
+           <button type="button" class="role-chip${u.canInvite ? ' on' : ''}${u.isAdmin ? ' locked' : ''}" data-role="invite" data-id="${u.id}" ${u.isAdmin ? 'disabled title="管理员默认可以邀请"' : ''}>可邀请</button>`;
       } else {
         tags = `${u.isAdmin ? '<span class="tag">管理员</span>' : ''}${u.canInvite ? '<span class="tag tag-wait">可邀请</span>' : ''}`;
       }

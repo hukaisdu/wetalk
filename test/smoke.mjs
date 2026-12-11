@@ -420,6 +420,14 @@ async function main() {
   r = await call('POST', `/api/topics/${topicId}/messages`, { body: '恢复后可以发' }, adminToken);
   ok(r.status === 200, '取消归档后能继续发');
 
+  console.log('\n角色与邀请权限');
+  r = await call('PATCH', `/api/users/${bobId}/role`, { admin: true, invite: false }, adminToken);
+  ok(r.status === 200 && r.data.isAdmin === true && r.data.canInvite === true, '勾上管理员就等于可邀请');
+  r = await call('GET', '/api/state', undefined, adminToken);
+  ok(r.data.members.find((m) => m.id === bobId)?.canInvite === true, '成员列表里管理员显示为可邀请');
+  r = await call('PATCH', `/api/users/${bobId}/role`, { admin: false, invite: false }, adminToken);
+  ok(r.status === 200 && r.data.canInvite === false, '降级后可以单独关掉邀请权限');
+
   console.log('\n名片');
   r = await call('PATCH', '/api/me', { display_name: 'Alice 王', bio: '对称密码分析' }, adminToken);
   ok(r.status === 200 && r.data.user.bio === '对称密码分析', '改昵称与签名');
