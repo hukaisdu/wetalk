@@ -2729,7 +2729,7 @@ async function openRenameChannel() {
     <label class="field"><span>名称</span><input name="name" maxlength="60" value="${esc(state.channel.name)}"></label>
     <label class="field"><span>说明</span><input name="description" maxlength="200" value="${esc(state.channel.description ?? '')}" placeholder="一句话说明这个频道用来干什么"></label>
     ${state.user.isAdmin ? `<label class="field check-field"><input type="checkbox" name="pinned" ${state.channel.pinnedAt ? 'checked' : ''}> <span>置顶（排在频道栏最前面）</span></label>` : ''}
-    ${state.user.isAdmin ? `<div class="field"><span>可见范围（不勾 = 所有人可见）</span>
+    ${state.user.isAdmin ? `<div class="field"><span>可见范围（不勾 = 只有站长和管理员可见）</span>
       <div class="tag-picker">${(state.tags ?? [])
         .map(
           (t) => `<label class="tag-opt"><input type="checkbox" name="chtag" value="${t.id}" ${(state.channel.tagIds ?? []).includes(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`,
@@ -3045,9 +3045,11 @@ async function openMembers() {
       const tagChips =
         iAmAdmin && u.username !== 'ai' && (state.tags ?? []).length
           ? `<span class="tag-set">${state.tags
-              .map(
-                (t) => `<button type="button" class="role-chip thin${(u.tagIds ?? []).includes(t.id) ? ' on' : ''}" data-tag="${t.id}" data-id="${u.id}">${esc(t.name)}</button>`,
-              )
+              .map((t) => {
+                const on = (u.tagIds ?? []).includes(t.id);
+                const locked = u.isOwner || u.isAdmin;
+                return `<button type="button" class="role-chip thin${on ? ' on' : ''}${locked ? ' locked' : ''}" data-tag="${t.id}" data-id="${u.id}" ${locked ? 'disabled title="管理员始终可见，标签对它无效"' : ''}>${esc(t.name)}</button>`;
+              })
               .join('')}</span>`
           : '';
       return `<li><button type="button" class="member-open" data-user="${u.id}">${avatarHtml(u, '', false)}

@@ -329,8 +329,10 @@ function userTagIds(userId) {
 function canSeeChannel(user, channelId) {
   if (!user) return false;
   if (user.isAdmin || user.isOwner) return true;
+  const ch = get('SELECT created_by FROM channels WHERE id = ?', channelId);
+  if (ch && ch.created_by === user.id) return true; // 自己建的频道自己总能看到
   const need = channelTagIds(channelId);
-  if (!need.length) return true;
+  if (!need.length) return false; // 没挂标签 = 只有站长和管理员可见
   const mine = userTagIds(user.id);
   return need.some((t) => mine.has(t));
 }

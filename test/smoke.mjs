@@ -265,6 +265,10 @@ async function main() {
   ok(r.status === 200, '白名单邮箱登录成功并建号');
   const bobToken = jar.get('wt');
   const bobId = r.data.user.id;
+  r = await call('POST', '/api/tags', { name: '通用' }, adminToken);
+  const commonTag = r.data.tag.id;
+  await call('PATCH', `/api/users/${bobId}/tags`, { tagIds: [commonTag] }, adminToken);
+  await call('PATCH', `/api/channels/${channelId}/tags`, { tagIds: [commonTag] }, adminToken);
 
   r = await call('GET', '/api/invites', undefined, adminToken);
   const bobInvite = r.data.invites.find((i) => i.email === 'bobby@test.local');
@@ -716,6 +720,12 @@ async function main() {
   ok(r.status === 200, '给频道挂标签');
   r = await call('GET', '/api/state', undefined, bobToken);
   ok(!r.data.channels.some((c) => c.id === secretId), '没有标签的人看不到这个频道');
+  r = await call('POST', '/api/channels', { name: '未挂标签的频道' }, adminToken);
+  const untaggedId = r.data.id;
+  r = await call('GET', '/api/state', undefined, bobToken);
+  ok(!r.data.channels.some((c) => c.id === untaggedId), '未挂标签的频道对普通成员不可见');
+  r = await call('GET', '/api/state', undefined, adminToken);
+  ok(r.data.channels.some((c) => c.id === untaggedId), '未挂标签的频道管理员可见');
   r = await call('GET', `/api/channels/${secretId}/topics`, undefined, bobToken);
   ok(r.status === 404, '直接访问频道接口返回 404');
   r = await call('PATCH', `/api/users/${bobId}/tags`, { tagIds: [tagId] }, adminToken);
