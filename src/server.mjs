@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -212,11 +213,13 @@ const me = (u) => ({
 
 const sseClients = new Set();
 
+// 只把事件推给「看得见这个频道」的连接
 function broadcast(payload) {
   if (!sseClients.size) return;
   const line = `data: ${JSON.stringify(payload)}\n\n`;
   for (const client of sseClients) {
     try {
+      if (payload.channelId && client.user && !canSeeChannel(client.user, payload.channelId)) continue;
       client.res.write(line);
     } catch {
       sseClients.delete(client);
@@ -233,8 +236,10 @@ function filesOf(messageId) {
 // ---------------------------------------------------------------- 站点配置
 // 存在 settings 表里（JSON 字符串），没设过的回落到环境变量，再回落到默认值。
 
+const DEFAULT_AI_URL = 'https://api.deepseek.com/chat/completions';
+
 const SITE_DEFAULTS = () => ({
-  'site.name': 'WeTalk',
+  'site.name': process.env.WETALK_SITE_NAME ?? 'WeTalk',
   'site.homeName': '',
   'site.homeUrl': '',
   'site.baseUrl': (process.env.WETALK_BASE_URL ?? '').replace(/\/$/, ''),
@@ -243,8 +248,10 @@ const SITE_DEFAULTS = () => ({
   'mail.user': process.env.WETALK_SMTP_USER ?? '',
   'mail.pass': process.env.WETALK_SMTP_PASS ?? '',
   'mail.from': process.env.WETALK_SMTP_FROM ?? process.env.WETALK_SMTP_USER ?? '',
-  'mail.secure': (process.env.WETALK_SMTP_SECURE ?? '') === '1',
-  'ai.url': process.env.SUMMARY_API_URL ?? '',
+  // null = 按端口自动判断（465 走隐式 TLS），设置页勾选后才会变成明确的 true/false
+  'mail.secure':
+    process.env.WETALK_SMTP_SECURE === '1' ? true : process.env.WETALK_SMTP_SECURE === '0' ? false : null,
+  'ai.url': process.env.SUMMARY_API_URL ?? DEFAULT_AI_URL,
   'ai.key': process.env.SUMMARY_API_KEY ?? '',
   'ai.model': process.env.SUMMARY_MODEL ?? 'deepseek-chat',
   'ai.quota': 30,
@@ -283,24 +290,60 @@ function saveSiteConfig(patch) {
 
 function mailConfigFromSite() {
   const c = siteConfig();
+  const port = Number(c['mail.port']) || 465;
   return {
     host: String(c['mail.host'] ?? '').trim(),
-    port: Number(c['mail.port']) || 465,
+    port,
     user: String(c['mail.user'] ?? '').trim(),
     pass: String(c['mail.pass'] ?? ''),
     from: String(c['mail.from'] ?? '').trim(),
-    secure: !!c['mail.secure'],
+    secure: c['mail.secure'] === null || c['mail.secure'] === undefined ? port === 465 : !!c['mail.secure'],
   };
 }
 
 function aiConfig() {
   const c = siteConfig();
   return {
-    url: String(c['ai.url'] ?? '').trim(),
+    // 没填就用默认的 DeepSeek 地址，省得每个人都要手打一遍
+    url:
+      String(c['ai.url'] ?? '').trim() ||
+      String(process.env.SUMMARY_API_URL ?? '').trim() ||
+      'https://api.deepseek.com/chat/completions',
     key: String(c['ai.key'] ?? '').trim(),
     model: String(c['ai.model'] ?? 'deepseek-chat').trim() || 'deepseek-chat',
     quota: Number(c['ai.quota']) > 0 ? Number(c['ai.quota']) : 30,
   };
+}
+
+// ---------------------------------------------------------------- 频道可见性（标签）
+// 频道没挂标签 = 公开；挂了标签 = 至少有一个匹配标签的人可见；管理员/站长恒可见。
+
+function channelTagIds(channelId) {
+  return all('SELECT tag_id FROM channel_tags WHERE channel_id = ?', channelId).map((r) => r.tag_id);
+}
+
+function userTagIds(userId) {
+  return new Set(all('SELECT tag_id FROM user_tags WHERE user_id = ?', userId).map((r) => r.tag_id));
+}
+
+function canSeeChannel(user, channelId) {
+  if (!user) return false;
+  if (user.isAdmin || user.isOwner) return true;
+  const need = channelTagIds(channelId);
+  if (!need.length) return true;
+  const mine = userTagIds(user.id);
+  return need.some((t) => mine.has(t));
+}
+
+function visibleChannelIds(user) {
+  const rows = all('SELECT id FROM channels');
+  return new Set(rows.filter((c) => canSeeChannel(user, c.id)).map((c) => c.id));
+}
+
+// 话题 → 频道 → 是否可见
+function canSeeTopic(user, topicId) {
+  const t = get('SELECT id, channel_id FROM topics WHERE id = ?', topicId);
+  return !!t && canSeeChannel(user, t.channel_id);
 }
 
 // ---------------------------------------------------------------- [[双向引用]]
@@ -315,9 +358,21 @@ function resolveTopicRef(ref) {
   return get('SELECT id, title, channel_id FROM topics WHERE title = ?', clean) ?? null;
 }
 
+// 代码块/行内代码里的 [[…]] 不当引用（否则示例文本会被改坏）
+function protectCode(body, store) {
+  return String(body ?? '')
+    .replace(/```[\s\S]*?```/g, (m) => `\u0002${store.push(m) - 1}\u0002`)
+    .replace(/`[^`\n]+`/g, (m) => `\u0002${store.push(m) - 1}\u0002`);
+}
+
+function restoreCode(text, store) {
+  return String(text ?? '').replace(/\u0002(\d+)\u0002/g, (_, i) => store[Number(i)] ?? '');
+}
+
 function extractLinks(body) {
+  const store = [];
   const ids = new Set();
-  for (const m of String(body ?? '').matchAll(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g)) {
+  for (const m of protectCode(body, store).matchAll(/\[\[([^\]|:]+?)\s*(?:([:|])\s*([^\]]*))?\]\]/g)) {
     const t = resolveTopicRef(m[1]);
     if (t) ids.add(t.id);
   }
@@ -326,12 +381,16 @@ function extractLinks(body) {
 
 // 渲染前把 [[…]] 换成普通 Markdown 链接，交给现有的渲染器
 function linkifyTopicRefs(body) {
-  return String(body ?? '').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (all, ref, label) => {
+  const store = [];
+  const protectedBody = protectCode(body, store);
+  const out = protectedBody.replace(/\[\[([^\]|:]+?)\s*(?:([:|])\s*([^\]]*))?\]\]/g, (all, ref, sep, tail) => {
     const t = resolveTopicRef(ref);
     if (!t) return all;
-    const text = (label ?? '').trim() || t.title;
+    // 「|」后面是显示文字；「:」后面只是写给作者看的备注，渲染时用话题当前标题
+    const text = (sep === '|' ? tail.trim() : '') || t.title;
     return `[${text.replace(/\]/g, '')}](#/c/${t.channel_id}/t/${t.id})`;
   });
+  return restoreCode(out, store);
 }
 
 function recordLinks(messageId, topicId, body) {
@@ -363,7 +422,7 @@ function extractMentions(body, authorId) {
       )
     : [];
   // 中文名也能 @：机器人叫「大开门」，就直接认这个称呼
-  if (String(body ?? '').includes(`@${AI_NAME}`)) {
+  if (!NO_BOT && String(body ?? '').includes(`@${AI_NAME}`)) {
     const bot = get('SELECT id, username, display_name FROM users WHERE username = ?', AI_HANDLE);
     if (bot && !rows.some((r) => r.id === bot.id)) rows.push(bot);
   }
@@ -536,7 +595,7 @@ function isManager(user, row) {
 }
 
 // 归档 = 只读：话题本身或它所在频道归档后，都不能再写
-function assertTopicWritable(topicId) {
+function assertTopicWritable(topicId, user) {
   const row = get(
     `SELECT t.archived_at AS ta, c.archived_at AS ca
        FROM topics t JOIN channels c ON c.id = t.channel_id
@@ -544,6 +603,7 @@ function assertTopicWritable(topicId) {
     topicId,
   );
   if (!row) throw httpError(404, '话题不存在');
+  if (user && !canSeeTopic(user, topicId)) throw httpError(404, '话题不存在');
   if (row.ta || row.ca) throw httpError(403, '已归档，只读');
 }
 
@@ -557,6 +617,7 @@ add('GET', '/api/state', (ctx) => {
   const homeUrl = String(siteCfg['site.homeUrl'] ?? '').trim();
   const siteInfo = {
     name: String(siteCfg['site.name'] ?? 'WeTalk'),
+    setupWizard: setupWizardVisible(),
     homeName: String(siteCfg['site.homeName'] ?? '').trim(),
     homeUrl: /^https?:\/\//i.test(homeUrl) ? homeUrl : '',
     quietHours: Number(siteCfg['ui.quietHours']) || 24,
@@ -564,7 +625,7 @@ add('GET', '/api/state', (ctx) => {
   };
   if (!ctx.user) return json(ctx.res, 200, { user: null, setupRequired, site: siteInfo });
 
-  const channels = all(`
+  const channelsAll = all(`
     SELECT c.id, c.name, c.description, c.created_by, c.created_at, c.archived_at, c.pinned_at,
            (SELECT COUNT(*) FROM topics t WHERE t.channel_id = c.id) AS topic_count,
            (SELECT MAX(t.last_post_at) FROM topics t WHERE t.channel_id = c.id) AS last_post_at,
@@ -574,7 +635,8 @@ add('GET', '/api/state', (ctx) => {
       ORDER BY (c.archived_at IS NOT NULL), (c.pinned_at IS NULL), c.pinned_at DESC,
                COALESCE((SELECT MAX(t.last_post_at) FROM topics t
                           WHERE t.channel_id = c.id AND t.archived_at IS NULL), c.created_at) DESC,
-               c.id`).map((c) => ({
+               c.id`);
+  const channels = channelsAll.filter((c) => canSeeChannel(ctx.user, c.id)).map((c) => ({
     id: c.id,
     name: c.name,
     description: c.description,
@@ -582,6 +644,7 @@ add('GET', '/api/state', (ctx) => {
     createdAt: c.created_at,
     archivedAt: c.archived_at ?? null,
     pinnedAt: c.pinned_at ?? null,
+    tagIds: channelTagIds(c.id),
     topicCount: c.topic_count,
     lastPostAt: c.last_post_at ?? 0,
     lastMessageId: c.last_message_id ?? 0,
@@ -599,6 +662,7 @@ add('GET', '/api/state', (ctx) => {
     isAdmin: !!u.is_admin || !!u.is_owner,
     isOwner: !!u.is_owner,
     canInvite: !!u.can_invite,
+    tagIds: all('SELECT tag_id FROM user_tags WHERE user_id = ?', u.id).map((r) => r.tag_id),
   }));
 
   const usage = get('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files');
@@ -740,6 +804,64 @@ function markInviteUsed(email) {
   run('UPDATE invites SET used_at = ? WHERE email = ? AND used_at IS NULL', Date.now(), email);
 }
 
+async function deliverLoginCode(email) {
+  const code = issueCode(email, 'login');
+  await sendMail({
+    to: email,
+    subject: `${siteConfig()['site.name'] ?? 'WeTalk'} 登录验证码`,
+    text: `你的登录验证码是 ${code}，10 分钟内有效。\n如果不是你本人操作，忽略这封邮件即可。`,
+  });
+  return code;
+}
+
+// 首次初始化向导：只有「开了开关 + 一个用户都没有 + 没配 SMTP」时才可用
+// 接口可用条件：开关打开 + 还没有任何真实用户（配错了还能重来）
+function setupWizardOn() {
+  if (process.env.WETALK_SETUP !== '1') return false;
+  return get("SELECT COUNT(*) AS n FROM users WHERE username <> 'ai'").n === 0;
+}
+
+// 什么时候在登录页展示向导：还没配好发信邮箱
+const setupWizardVisible = () => setupWizardOn() && !mailReady();
+
+add('POST', '/api/auth/setup', async (ctx) => {
+  if (!setupWizardOn()) throw httpError(403, '初始化向导没有开启');
+  const body = await readJson(ctx.req);
+  const email = normalizeEmail(body.email);
+  const smtp = body.smtp ?? {};
+  const host = text(smtp.host, 120);
+  if (!host) throw httpError(400, '请填 SMTP 服务器');
+  const port = Number(smtp.port) || 465;
+  const cfg = {
+    host,
+    port,
+    user: text(smtp.user, 120),
+    pass: String(smtp.pass ?? '').slice(0, 200),
+    from: text(smtp.from, 120) || text(smtp.user, 120),
+    secure: port === 465,
+  };
+
+  // 先拿这套配置试发一封，成功才写进设置——配错了不会留下半吊子配置
+  const prev = mailConfigFromSite();
+  setSmtpOverride(cfg);
+  try {
+    await deliverLoginCode(email);
+  } catch (err) {
+    setSmtpOverride(prev);
+    console.error('初始化发信失败:', err.message);
+    throw httpError(400, `发不出去：${err.message}`);
+  }
+  saveSiteConfig({
+    'mail.host': cfg.host,
+    'mail.port': cfg.port,
+    'mail.user': cfg.user,
+    'mail.pass': cfg.pass,
+    'mail.from': cfg.from,
+    'mail.secure': cfg.secure,
+  });
+  json(ctx.res, 200, { ok: true });
+}, { public: true });
+
 add('POST', '/api/auth/email/code', async (ctx) => {
   const body = await readJson(ctx.req);
   const email = normalizeEmail(body.email);
@@ -749,13 +871,8 @@ add('POST', '/api/auth/email/code', async (ctx) => {
   }
   throttleEmail(email, clientIp(ctx.req));
 
-  const code = issueCode(email, 'login');
   try {
-    await sendMail({
-      to: email,
-      subject: 'WeTalk 登录验证码',
-      text: `你的登录验证码是 ${code}，10 分钟内有效。\n如果不是你本人操作，忽略这封邮件即可。`,
-    });
+    await deliverLoginCode(email);
   } catch (err) {
     console.error('发信失败:', err.message);
     throw httpError(502, '邮件发送失败，请稍后再试');
@@ -908,7 +1025,7 @@ add('GET', '/api/admin/settings', (ctx) => {
       'limits.maxUploadMb': c['limits.maxUploadMb'],
     },
     mailReady: mailReady(),
-    aiReady: !!aiConfig().url,
+    aiReady: modelConfigured(),
   });
 });
 
@@ -1053,6 +1170,49 @@ add('POST', '/api/logout', (ctx) => {
   ctx.res.setHeader('set-cookie', 'wt=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
   json(ctx.res, 200, { ok: true });
 }, { public: true });
+
+add('GET', '/api/tags', (ctx) => {
+  json(ctx.res, 200, { tags: all('SELECT id, name, color FROM tags ORDER BY name') });
+});
+
+add('POST', '/api/tags', async (ctx) => {
+  if (!ctx.user.isAdmin) throw httpError(403, '只有管理员能建标签');
+  const body = await readJson(ctx.req);
+  const name = text(body.name, 40);
+  if (!name) throw httpError(400, '标签名不能为空');
+  if (get('SELECT id FROM tags WHERE name = ?', name)) throw httpError(409, '这个标签已经存在');
+  const info = run('INSERT INTO tags (name) VALUES (?)', name);
+  json(ctx.res, 200, { tag: { id: Number(info.lastInsertRowid), name, color: null } });
+});
+
+add('DELETE', '/api/tags/:id', (ctx) => {
+  if (!ctx.user.isAdmin) throw httpError(403, '只有管理员能删标签');
+  run('DELETE FROM tags WHERE id = ?', ctx.params.id);
+  json(ctx.res, 200, { ok: true });
+});
+
+add('PATCH', '/api/users/:id/tags', async (ctx) => {
+  if (!ctx.user.isAdmin) throw httpError(403, '只有管理员能改标签');
+  const body = await readJson(ctx.req);
+  const ids = Array.isArray(body.tagIds) ? body.tagIds.map(Number).filter(Number.isFinite) : [];
+  tx(() => {
+    run('DELETE FROM user_tags WHERE user_id = ?', ctx.params.id);
+    for (const id of ids) run('INSERT OR IGNORE INTO user_tags (user_id, tag_id) VALUES (?, ?)', ctx.params.id, id);
+  });
+  json(ctx.res, 200, { ok: true });
+});
+
+add('PATCH', '/api/channels/:id/tags', async (ctx) => {
+  if (!ctx.user.isAdmin) throw httpError(403, '只有管理员能改频道可见范围');
+  const body = await readJson(ctx.req);
+  const ids = Array.isArray(body.tagIds) ? body.tagIds.map(Number).filter(Number.isFinite) : [];
+  tx(() => {
+    run('DELETE FROM channel_tags WHERE channel_id = ?', ctx.params.id);
+    for (const id of ids) run('INSERT OR IGNORE INTO channel_tags (channel_id, tag_id) VALUES (?, ?)', ctx.params.id, id);
+  });
+  broadcast({ type: 'channels' });
+  json(ctx.res, 200, { ok: true });
+});
 
 add('GET', '/api/invites', (ctx) => {
   if (!ctx.user.isAdmin && !ctx.user.canInvite) throw httpError(403, '没有邀请权限');
@@ -1281,6 +1441,7 @@ add('PATCH', '/api/channels/:id', async (ctx) => {
 });
 
 add('GET', '/api/channels/:id/topics', (ctx) => {
+  if (!canSeeChannel(ctx.user, ctx.params.id)) throw httpError(404, '频道不存在');
   const channel = get('SELECT * FROM channels WHERE id = ?', ctx.params.id);
   if (!channel) throw httpError(404, '频道不存在');
   const topics = all(
@@ -1401,6 +1562,7 @@ add('POST', '/api/channels/:id/topics', async (ctx) => {
   const body = await readJson(ctx.req);
   const channel = get('SELECT * FROM channels WHERE id = ?', ctx.params.id);
   if (!channel) throw httpError(404, '频道不存在');
+  if (!canSeeChannel(ctx.user, channel.id)) throw httpError(404, '频道不存在');
   if (channel.archived_at) throw httpError(403, '频道已归档，只读');
   const title = text(body.title, 200);
   if (!title) throw httpError(400, '话题标题不能为空');
@@ -1441,6 +1603,7 @@ add('POST', '/api/channels/:id/topics', async (ctx) => {
 });
 
 add('GET', '/api/topics/:id', (ctx) => {
+  if (!canSeeTopic(ctx.user, ctx.params.id)) throw httpError(404, '话题不存在');
   // 记一次阅读（同一人只算一次；agent 通过 token 读的不计入「人数」）
   if (!ctx.user.tokenId) {
     run(
@@ -1497,7 +1660,7 @@ add('GET', '/api/topics/:id', (ctx) => {
     },
     links: (() => {
       const outbound = all(
-        `SELECT DISTINCT t.id, t.title, c.name AS channel_name
+        `SELECT DISTINCT t.id, t.title, t.channel_id, c.name AS channel_name
            FROM links l JOIN topics t ON t.id = l.to_topic JOIN channels c ON c.id = t.channel_id
           WHERE l.from_topic = ? AND t.id <> ?
           ORDER BY t.id`,
@@ -1505,7 +1668,7 @@ add('GET', '/api/topics/:id', (ctx) => {
         topic.id,
       );
       const backlinks = all(
-        `SELECT t.id, t.title, c.name AS channel_name, MAX(l.created_at) AS at
+        `SELECT t.id, t.title, t.channel_id, c.name AS channel_name, MAX(l.created_at) AS at
            FROM links l JOIN topics t ON t.id = l.from_topic JOIN channels c ON c.id = t.channel_id
           WHERE l.to_topic = ? AND t.id <> ?
           GROUP BY t.id ORDER BY at DESC`,
@@ -1521,6 +1684,7 @@ add('GET', '/api/topics/:id', (ctx) => {
 });
 
 add('GET', '/api/topics/:id/export.md', (ctx) => {
+  if (!canSeeTopic(ctx.user, ctx.params.id)) throw httpError(404, '话题不存在');
   const topic = get(
     `SELECT t.*, c.name AS channel_name, u.display_name AS author
        FROM topics t JOIN channels c ON c.id = t.channel_id
@@ -1587,7 +1751,7 @@ add('POST', '/api/topics/:id/messages', async (ctx) => {
   const body = await readJson(ctx.req);
   const topic = get('SELECT * FROM topics WHERE id = ?', ctx.params.id);
   if (!topic) throw httpError(404, '话题不存在');
-  assertTopicWritable(topic.id);
+  assertTopicWritable(topic.id, ctx.user);
   const content = String(body.body ?? '').replace(/\r\n?/g, '\n').slice(0, 20000).trim();
   let replyTo = Number(body.reply_to ?? 0) || null;
   if (replyTo) {
@@ -1626,6 +1790,9 @@ add('POST', '/api/topics/:id/messages', async (ctx) => {
 });
 
 add('GET', '/api/messages/:id', (ctx) => {
+  if (!canSeeTopic(ctx.user, get('SELECT topic_id FROM messages WHERE id = ?', ctx.params.id)?.topic_id ?? 0)) {
+    throw httpError(404, '消息不存在');
+  }
   const row = messageRow(ctx.params.id);
   if (!row) throw httpError(404, '消息不存在');
   json(ctx.res, 200, { message: serializeMessage(row) });
@@ -1637,7 +1804,7 @@ add('PATCH', '/api/messages/:id', async (ctx) => {
   if (!row) throw httpError(404, '消息不存在');
   if (row.user_id !== ctx.user.id && !ctx.user.isAdmin) throw httpError(403, '只能编辑自己的消息');
   if (row.deleted_at) throw httpError(400, '消息已删除');
-  assertTopicWritable(row.topic_id);
+  assertTopicWritable(row.topic_id, ctx.user);
   const content = String(body.body ?? '').replace(/\r\n?/g, '\n').slice(0, 20000).trim();
   if (!content) throw httpError(400, '消息不能为空');
   const editMentions = extractMentions(content, row.user_id);
@@ -1659,11 +1826,12 @@ add('DELETE', '/api/messages/:id', (ctx) => {
   const row = get('SELECT * FROM messages WHERE id = ?', ctx.params.id);
   if (!row) throw httpError(404, '消息不存在');
   if (row.user_id !== ctx.user.id && !ctx.user.isAdmin) throw httpError(403, '只能删除自己的消息');
-  assertTopicWritable(row.topic_id);
+  assertTopicWritable(row.topic_id, ctx.user);
   const gone = all('SELECT sha256 FROM files WHERE message_id = ?', row.id);
   run('DELETE FROM files WHERE message_id = ?', row.id);
   for (const f of gone) dropBlobIfUnused(f.sha256);
   run('UPDATE messages SET deleted_at = ?, body = ? WHERE id = ?', Date.now(), '', row.id);
+  run('DELETE FROM links WHERE from_message = ?', row.id);
   run('UPDATE topics SET post_count = MAX(post_count - 1, 0) WHERE id = ?', row.topic_id);
   const topic = get('SELECT channel_id FROM topics WHERE id = ?', row.topic_id);
   broadcast({ type: 'message-delete', topicId: row.topic_id, channelId: topic.channel_id, messageId: row.id });
@@ -1717,7 +1885,7 @@ add('POST', '/api/messages/:id/files', async (ctx) => {
   const row = get('SELECT * FROM messages WHERE id = ?', ctx.params.id);
   if (!row) throw httpError(404, '消息不存在');
   if (row.user_id !== ctx.user.id && !ctx.user.isAdmin) throw httpError(403, '只能给自己的消息加附件');
-  assertTopicWritable(row.topic_id);
+  assertTopicWritable(row.topic_id, ctx.user);
   const name = safeFilename(ctx.url.searchParams.get('name'));
   const declared = String(ctx.req.headers['content-type'] ?? '').split(';')[0].trim();
   const mime = /^[\w.+-]+\/[\w.+-]+$/.test(declared)
@@ -1741,6 +1909,10 @@ add('POST', '/api/messages/:id/files', async (ctx) => {
 });
 
 add('GET', '/api/files/:id', (ctx) => {
+  {
+    const f = get('SELECT m.topic_id FROM files f JOIN messages m ON m.id = f.message_id WHERE f.id = ?', ctx.params.id);
+    if (f && !canSeeTopic(ctx.user, f.topic_id)) throw httpError(404, '文件不存在');
+  }
   const file = get('SELECT * FROM files WHERE id = ?', ctx.params.id);
   if (!file) throw httpError(404, '文件不存在');
   const disk = path.join(FILES_DIR, file.sha256.slice(0, 2), file.sha256);
@@ -1778,7 +1950,7 @@ add('GET', '/api/events', (ctx) => {
     'x-accel-buffering': 'no',
   });
   res.write('retry: 2000\n\n');
-  const client = { res };
+  const client = { res, user: ctx.user };
   sseClients.add(client);
   const ping = setInterval(() => {
     try {
@@ -1793,10 +1965,46 @@ add('GET', '/api/events', (ctx) => {
   });
 });
 
+// 话题选择器用：跨频道列话题（可按标题过滤）
+add('GET', '/api/topics', (ctx) => {
+  const q = text(ctx.url.searchParams.get('q'), 100);
+  const limit = Math.min(Math.max(Number(ctx.url.searchParams.get('limit') ?? 20), 1), 50);
+  const like = `%${q.replace(/[%_]/g, (c) => '\\' + c)}%`;
+  const rows = q
+    ? all(
+        `SELECT t.id, t.title, t.channel_id, c.name AS channel_name, t.last_post_at
+           FROM topics t JOIN channels c ON c.id = t.channel_id
+          WHERE t.archived_at IS NULL AND t.title LIKE ? ESCAPE '\\'
+          ORDER BY t.last_post_at DESC LIMIT ?`,
+        like,
+        limit,
+      )
+    : all(
+        `SELECT t.id, t.title, t.channel_id, c.name AS channel_name, t.last_post_at
+           FROM topics t JOIN channels c ON c.id = t.channel_id
+          WHERE t.archived_at IS NULL
+          ORDER BY t.last_post_at DESC LIMIT ?`,
+        limit,
+      );
+  const visible = visibleChannelIds(ctx.user);
+  json(ctx.res, 200, {
+    topics: rows
+      .filter((r) => visible.has(r.channel_id))
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        channel_id: r.channel_id,
+        channel_name: r.channel_name,
+        last_post_at: r.last_post_at,
+      })),
+  });
+});
+
 add('GET', '/api/search', (ctx) => {
   const q = text(ctx.url.searchParams.get('q'), 100);
   if (!q) return json(ctx.res, 200, { messages: [], topics: [] });
   const like = `%${q.replace(/[%_]/g, (c) => '\\' + c)}%`;
+  const visible = visibleChannelIds(ctx.user);
   const messages = all(
     `${MESSAGE_SQL}
       WHERE m.deleted_at IS NULL AND m.body LIKE ? ESCAPE '\\'
@@ -1811,7 +2019,7 @@ add('GET', '/api/search', (ctx) => {
        FROM topics t JOIN channels c ON c.id = t.channel_id
       WHERE t.title LIKE ? ESCAPE '\\' ORDER BY t.last_post_at DESC LIMIT 20`,
     like,
-  );
+  ).filter((t) => visible.has(t.channel_id));
   json(ctx.res, 200, {
     messages: messages.map((m) => ({
       id: m.id,
@@ -1873,13 +2081,22 @@ add('POST', '/api/maintenance/archive', async (ctx) => {
 // ---------------------------------------------------------------- @ai 助手
 
 const AI_HANDLE = 'ai';
+const NO_BOT = process.env.WETALK_NO_BOT === '1';
 const AI_NAME = '大开门';
 // 模型配置（@ai 用；变量名沿用 SUMMARY_*，因为服务和 key 是同一套）
-const modelConfigured = () => !!process.env.SUMMARY_API_URL;
+// 「配好了模型」的判定：有 key，或者换了别的接口（比如本地 Ollama，不需要 key）
+function modelConfigured() {
+  const c = siteConfig();
+  const key = String(c['ai.key'] ?? '').trim() || String(process.env.SUMMARY_API_KEY ?? '').trim();
+  if (key) return true;
+  const url = String(c['ai.url'] ?? '').trim() || String(process.env.SUMMARY_API_URL ?? '').trim();
+  return !!url && url !== DEFAULT_AI_URL;
+}
 const AI_DAILY_LIMIT = 30;
 const AI_CONTEXT_MESSAGES = 30;
 
 function ensureBotUser() {
+  if (NO_BOT) return null;
   const bot = get('SELECT * FROM users WHERE username = ?', AI_HANDLE);
   if (bot) {
     if (bot.display_name !== AI_NAME) {
@@ -1921,9 +2138,85 @@ function ensureRealOwner() {
 }
 
 const AI_PROMPT =
-  `你是课题组论坛 WeTalk 里的助手，名字叫${AI_NAME}，用中文回答。` +
+  `你是课题组论坛里帖子的助手，名字叫${AI_NAME}，用中文回答。` +
   '直接给结论，再给必要的解释；控制在 400 字以内。' +
-  '涉及文献、数字或结论时，只说你确实知道的；不确定就明说「我不确定」，不要编造引用。';
+  '涉及文献、数字或结论时，只说你确实知道的；不确定就明说「我不确定」，不要编造引用。\n\n' +
+  '当请求超出手头能力时（附件是 PDF 或图片、内容读不出来、需要访问本地文件或做长时间检索），不要硬猜，也不要只说「做不到」：\n' +
+  '1. 先用一两句说明你缺什么；\n' +
+  '2. 然后给出一段可以直接粘贴给对方自己的 agent（Claude Code、Codex、DSH 等）的 prompt，用三个反引号包起来；\n' +
+  '   这段 prompt 要写清：站点地址、频道和话题、文件在哪条消息、要完成的目标、期望的输出格式，\n' +
+  '   并提示对方可以用论坛的 MCP 工具（list_topics / read_topic / get_file）把附件下载到本地再处理。\n' +
+  '3. 最后一句告诉对方：把上面那段复制给你的 agent 就行。';
+
+// 从附件里尽量抽出可读的文字：纯文本直接读，docx 解 zip 取 document.xml
+function readAttachmentText(file) {
+  const name = String(file.name ?? '').toLowerCase();
+  const disk = path.join(FILES_DIR, file.sha256.slice(0, 2), file.sha256);
+  let buf;
+  try {
+    if (fs.statSync(disk).size > 4 * 1024 * 1024) return null;
+    buf = fs.readFileSync(disk);
+  } catch {
+    return null;
+  }
+
+  const textLike = /\b(text|markdown|json|csv|javascript|typescript|xml|x-sh|yaml)\b/.test(file.mime) ||
+    /\.(txt|md|markdown|csv|json|ya?ml|log|tex|py|js|ts|c|cc|cpp|h|hpp|java|go|rs|sh)$/.test(name);
+  if (textLike) return buf.toString('utf8').slice(0, 20000);
+
+  if (name.endsWith('.docx')) return docxText(buf);
+  return null;
+}
+
+// 极简 docx 文本提取：读 zip 目录 → 找 word/document.xml → inflate → 去标签
+function docxText(buf) {
+  try {
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0) return null;
+    const count = buf.readUInt16LE(eocd + 10);
+    let off = buf.readUInt32LE(eocd + 16);
+    let target = null;
+    for (let i = 0; i < count; i++) {
+      if (buf.readUInt32LE(off) !== 0x02014b50) break;
+      const method = buf.readUInt16LE(off + 10);
+      const compSize = buf.readUInt32LE(off + 20);
+      const nameLen = buf.readUInt16LE(off + 28);
+      const extraLen = buf.readUInt16LE(off + 30);
+      const commentLen = buf.readUInt16LE(off + 32);
+      const localOff = buf.readUInt32LE(off + 42);
+      const name = buf.toString('utf8', off + 46, off + 46 + nameLen);
+      if (name === 'word/document.xml') target = { method, compSize, localOff };
+      off += 46 + nameLen + extraLen + commentLen;
+      if (target) break;
+    }
+    if (!target) return null;
+    const lNameLen = buf.readUInt16LE(target.localOff + 26);
+    const lExtraLen = buf.readUInt16LE(target.localOff + 28);
+    const start = target.localOff + 30 + lNameLen + lExtraLen;
+    const data = buf.subarray(start, start + target.compSize);
+    const xml = target.method === 0 ? data : zlib.inflateRawSync(data);
+    return xml
+      .toString('utf8')
+      .replace(/<w:p[ >][\s\S]*?<\/w:p>/g, (para) => para.replace(/<[^>]+>/g, '') + '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .slice(0, 20000);
+  } catch {
+    return null;
+  }
+}
 
 function aiContext(topicId) {
   const rows = all(
@@ -1934,11 +2227,23 @@ function aiContext(topicId) {
     AI_CONTEXT_MESSAGES,
   ).reverse();
   const lines = [];
+  let budget = 12000; // 附件正文的总预算，避免把上下文撑爆
   for (const r of rows) {
     if (r.deleted_at) continue;
     const who = r.display_name ?? r.username ?? '（已注销）';
     const body = String(r.body ?? '').replace(/\s+/g, ' ').slice(0, 1200);
     lines.push(`[${who}] ${body}`);
+    for (const f of all('SELECT name, mime, sha256 FROM files WHERE message_id = ?', r.id)) {
+      if (budget <= 0) break;
+      const text = readAttachmentText(f);
+      if (!text) {
+        lines.push(`[附件] ${f.name}（${f.mime}，内容无法读取）`);
+        continue;
+      }
+      const take = text.slice(0, Math.min(4000, budget));
+      budget -= take.length;
+      lines.push(`[附件] ${f.name}\n${take}`);
+    }
   }
   return lines.join('\n');
 }
@@ -1960,7 +2265,7 @@ function bumpAiQuota(userId) {
 }
 
 async function answerAsAgent(topicId, triggerId, askerId) {
-  if (!modelConfigured()) return;
+  if (NO_BOT || !modelConfigured()) return;
   const topic = get('SELECT t.id, t.title, t.channel_id, c.name AS channel FROM topics t JOIN channels c ON c.id = t.channel_id WHERE t.id = ?', topicId);
   if (!topic || topic.archived_at) return;
   if (aiQuotaLeft(askerId) <= 0) return;
@@ -1984,7 +2289,12 @@ async function answerAsAgent(topicId, triggerId, askerId) {
         temperature: 0.3,
         messages: [
           { role: 'system', content: AI_PROMPT },
-          { role: 'user', content: `频道：#${topic.channel}\n话题：${topic.title}\n\n最近的对话（按时间顺序）：\n${context}` },
+          {
+            role: 'user',
+            content:
+              `站点：${baseUrl()}\n频道：#${topic.channel}（channel ${topic.channel_id}）\n` +
+              `话题：${topic.title}（topic ${topic.id}）\n\n最近的对话（按时间顺序）：\n${context}`,
+          },
         ],
       }),
       signal: AbortSignal.timeout(90000),

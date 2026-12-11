@@ -192,6 +192,22 @@ function applyPalette(key) {
   const meta = document.querySelector('meta[name="theme-color"]');
   const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
   if (meta && accent) meta.content = accent;
+  // 标签页图标也换成同样的颜色
+  updateFavicon(accent);
+}
+
+// 标签页图标跟着配色走：直接在浏览器里生成一张同样颜色的 SVG
+function updateFavicon(accent) {
+  if (!accent) return;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
+    `<rect width="64" height="64" rx="14" fill="${accent}"/>` +
+    `<path d="M20 40c0-9 5-14 12-14s12 5 12 14" stroke="#ffffff" stroke-width="5" fill="none" stroke-linecap="round"/>` +
+    `</svg>`;
+  const href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  document.querySelectorAll('link[rel="icon"][type="image/svg+xml"]').forEach((el) => {
+    el.href = href;
+  });
 }
 
 function cyclePalette() {
@@ -294,16 +310,85 @@ function hydrateMath(root) {
 // ------------------------------------------------------------ 登录
 
 function showAuth(setupRequired = false) {
+  applySiteInfo();
+  if (state.site?.setupWizard) return showSetupWizard();
   if (state.es) {
     state.es.close();
     state.es = null;
   }
   els.app.classList.add('hidden');
   els.auth.classList.remove('hidden');
+  document.getElementById('setup-fields')?.classList.add('hidden');
+  els.authForm.querySelector('#email-fields')?.classList.remove('hidden');
+  els.authSubmit.classList.remove('hidden');
+  els.authAlt.classList.remove('hidden');
   $('#auth-hint').classList.toggle('hidden', !setupRequired);
-  if (setupRequired) $('#auth-hint').textContent = '站点还没有成员：第一个用邮箱验证码登录的人会成为管理员。';
+  if (setupRequired) $('#auth-hint').textContent = '站点还没有成员：第一个用邮箱验证码登录的人会成为站长。';
   renderAuth();
   els.authForm.querySelector('[name=email]').focus();
+}
+
+// 首次部署：还没有 SMTP 时，在浏览器里把发信配置好，再收验证码登录
+function setupFieldsEl() {
+  let box = document.getElementById('setup-fields');
+  if (box) return box;
+  box = document.createElement('div');
+  box.id = 'setup-fields';
+  box.className = 'hidden';
+  box.innerHTML = `
+    <label class="field"><span>你的邮箱</span>
+      <input name="su_email" type="email" autocomplete="off" placeholder="name@example.com"></label>
+    <label class="field"><span>SMTP 服务器</span>
+      <input name="su_host" placeholder="smtp.qq.com"></label>
+    <label class="field"><span>端口（465 直连 TLS，587 用 STARTTLS）</span>
+      <input name="su_port" type="number" value="465"></label>
+    <label class="field"><span>登录名</span>
+      <input name="su_user" placeholder="name@qq.com"></label>
+    <label class="field"><span>密码 / 授权码</span>
+      <input name="su_pass" type="password"></label>
+    <button class="btn primary btn-wide" type="button" id="setup-submit">保存并发验证码</button>
+    <p class="form-err" id="setup-err"></p>`;
+  els.authForm.appendChild(box);
+  box.querySelector('#setup-submit').addEventListener('click', async () => {
+    const q = (n) => box.querySelector(`[name="${n}"]`).value.trim();
+    const btn = box.querySelector('#setup-submit');
+    const errBox = box.querySelector('#setup-err');
+    btn.disabled = true;
+    errBox.textContent = '';
+    try {
+      const email = q('su_email');
+      await api('POST', '/api/auth/setup', {
+        email,
+        smtp: { host: q('su_host'), port: Number(q('su_port')) || 465, user: q('su_user'), pass: box.querySelector('[name="su_pass"]').value },
+      });
+      state.site.setupWizard = false;
+      box.classList.add('hidden');
+      els.authForm.querySelector('#email-fields').classList.remove('hidden');
+      els.authSubmit.classList.remove('hidden');
+      els.authAlt.classList.remove('hidden');
+      toast('发信已配置，验证码已经寄出');
+      showAuth(true);
+      const emailInput = els.authForm.querySelector('[name=email]');
+      if (emailInput) emailInput.value = email;
+    } catch (err) {
+      errBox.textContent = err.message;
+      btn.disabled = false;
+    }
+  });
+  return box;
+}
+
+function showSetupWizard() {
+  els.app.classList.add('hidden');
+  els.auth.classList.remove('hidden');
+  $('#auth-hint').classList.add('hidden');
+  els.authTitle.textContent = '第一次启动：先配好发信邮箱';
+  els.authErr.textContent = '';
+  els.authAlt.textContent = '配好之后，用邮箱验证码登录，你会成为这个站的站长。';
+  els.authForm.querySelector('#email-fields').classList.add('hidden');
+  els.authSubmit.classList.add('hidden');
+  els.authAlt.classList.add('hidden');
+  setupFieldsEl().classList.remove('hidden');
 }
 
 // 输错之后按钮锁住，按服务器给的秒数倒计时
@@ -385,6 +470,17 @@ $('#send-code').addEventListener('click', async () => {
 });
 
 // ------------------------------------------------------------ 启动
+
+async function ensureTags() {
+  if (!state.user?.isAdmin) return [];
+  if (Array.isArray(state.tags) && state.tags.length) return state.tags;
+  try {
+    state.tags = (await api('GET', '/api/tags')).tags ?? [];
+  } catch {
+    state.tags = [];
+  }
+  return state.tags;
+}
 
 function startApp(s) {
   if (window.matchMedia('(max-width: 900px)').matches) {
@@ -1451,11 +1547,13 @@ els.messages.addEventListener('input', (e) => {
   state.composerDraft = ta.value;
   autogrowBox(ta);
   refreshMentionMenu(ta);
+  refreshLinkMenu(ta).catch(() => {});
 });
 
 els.messages.addEventListener('keydown', (e) => {
   const ta = e.target.closest('[data-composer-input]');
   if (!ta) return;
+  if (linkKeydown(e)) return;
   if (mentionKeydown(e)) return;
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -1634,6 +1732,7 @@ async function loadMore() {
 // ------------------------------------------------------------ 发送
 
 els.input.addEventListener('keydown', (e) => {
+  if (linkKeydown(e)) return;
   if (mentionKeydown(e)) return;
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
@@ -1733,6 +1832,7 @@ els.composer.addEventListener('submit', (e) => {
 els.input.addEventListener('input', resizeInput);
 els.input.addEventListener('input', saveDraftSoon);
 els.input.addEventListener('input', () => refreshMentionMenu(els.input));
+els.input.addEventListener('input', () => refreshLinkMenu(els.input).catch(() => {}));
 els.input.addEventListener('blur', () => setTimeout(closeMentionMenu, 120));
 els.input.setAttribute('rows', '1');
 
@@ -1942,6 +2042,131 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.user) syncNow();
 });
 
+// ------------------------------------------------------------ [[ 话题选择器
+const linkUi = { el: null, st: null, items: [], index: 0, box: null, timer: null, seq: 0 };
+
+function linkToken(el) {
+  const pos = el.selectionStart ?? 0;
+  const before = el.value.slice(0, pos);
+  const m = /\[\[([^\[\]]{0,60})$/.exec(before);
+  if (!m) return null;
+  return { query: m[1].trim(), start: pos - m[0].length, end: pos };
+}
+
+function closeLinkMenu() {
+  clearTimeout(linkUi.timer);
+  linkUi.box?.remove();
+  linkUi.box = null;
+  linkUi.el = null;
+  linkUi.st = null;
+  linkUi.items = [];
+  linkUi.index = 0;
+}
+
+async function refreshLinkMenu(el) {
+  const st = linkToken(el);
+  if (!st) return closeLinkMenu();
+  closeMentionMenu();
+  const seq = ++linkUi.seq;
+
+  // 本频道的话题立刻显示，跨频道的等服务器返回
+  const local = (state.topics ?? [])
+    .filter((t) => t.id !== state.topicId)
+    .filter((t) => !st.query || t.title.toLowerCase().includes(st.query.toLowerCase()))
+    .slice(0, 10)
+    .map((t) => ({ id: t.id, title: t.title, channel_name: state.channel?.name ?? '' }));
+  // 本地没有匹配时先给个占位，别让列表瞬间消失
+  renderLinkMenu(el, st, local, st.query ? '搜索中…' : '输入标题搜索别的话题');
+
+  clearTimeout(linkUi.timer);
+  linkUi.timer = setTimeout(async () => {
+    try {
+      const data = await api('GET', `/api/topics?limit=20&q=${encodeURIComponent(st.query)}`);
+      if (seq !== linkUi.seq) return;
+      const seen = new Set();
+      const merged = [...(data.topics ?? []).filter((t) => t.id !== state.topicId), ...local].filter((t) =>
+        seen.has(t.id) ? false : (seen.add(t.id), true),
+      );
+      renderLinkMenu(el, st, merged.slice(0, 12), st.query ? '没有匹配的话题' : '');
+    } catch {
+      /* 搜索失败就只留本频道的 */
+    }
+  }, 150);
+}
+
+function renderLinkMenu(el, st, items, note = '') {
+  linkUi.el = el;
+  linkUi.st = st;
+  linkUi.items = items;
+  if (linkUi.index >= items.length) linkUi.index = 0;
+  if (!items.length && !note) return closeLinkMenu();
+
+  if (!linkUi.box) {
+    const box = document.createElement('div');
+    box.className = 'mention-menu';
+    document.body.appendChild(box);
+    linkUi.box = box;
+  }
+  const box = linkUi.box;
+  box.innerHTML = items.length
+    ? items
+        .map(
+          (t, i) => `<button type="button" class="mention-item${i === linkUi.index ? ' on' : ''}" data-i="${i}">
+            <span>${esc(t.title)}</span><span class="un">#${esc(t.channel_name ?? '')}</span></button>`,
+        )
+        .join('')
+    : `<div class="mention-empty">${esc(note)}</div>`;
+  const r = el.getBoundingClientRect();
+  box.style.left = `${Math.max(12, r.left)}px`;
+  box.style.bottom = `${Math.max(12, window.innerHeight - r.top + 6)}px`;
+  box.style.minWidth = `${Math.min(Math.max(260, r.width * 0.55), 420)}px`;
+  box.querySelectorAll('.mention-item').forEach((b) => {
+    b.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      applyLink(Number(b.dataset.i));
+    });
+  });
+}
+
+function applyLink(i) {
+  const { el, st, items } = linkUi;
+  const t = items[i];
+  if (!el || !st || !t) return;
+  const value = el.value;
+  const title = String(t.title ?? '').replace(/[\]|:]/g, '').trim();
+  const shown = [...title].length > 24 ? [...title].slice(0, 24).join('') + '…' : title;
+  const insert = `[[#${t.id} : ${shown}]] `;
+  el.value = value.slice(0, st.start) + insert + value.slice(st.end);
+  const caret = st.start + insert.length;
+  el.setSelectionRange(caret, caret);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  closeLinkMenu();
+  el.focus();
+}
+
+function linkKeydown(e) {
+  if (!linkUi.box || !linkUi.items.length) return false;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const n = linkUi.items.length;
+    linkUi.index = (linkUi.index + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+    linkUi.box.querySelectorAll('.mention-item').forEach((b, i) => b.classList.toggle('on', i === linkUi.index));
+    linkUi.box.querySelectorAll('.mention-item')[linkUi.index]?.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    applyLink(linkUi.index);
+    return true;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeLinkMenu();
+    return true;
+  }
+  return false;
+}
+
 // ------------------------------------------------------------ @ 补全
 const mentionUi = { el: null, st: null, items: [], index: 0, box: null };
 
@@ -2128,11 +2353,21 @@ function handleEvent(d) {
 
 async function refreshState() {
   const s = await api('GET', '/api/state');
+  // 站点信息在登录页也要生效（标题、品牌名）
+  state.site = s.site ?? state.site;
+  applySiteInfo();
   if (!s.user) return showAuth();
   state.user = s.user;
   state.channels = s.channels ?? [];
   state.members = s.members ?? [];
-  state.site = s.site ?? state.site;
+  if (state.user?.isAdmin) {
+    try {
+      const t = await api('GET', '/api/tags');
+      state.tags = t.tags ?? [];
+    } catch {
+      state.tags = [];
+    }
+  }
   state.storage = s.storage ?? { files: 0, bytes: 0 };
   if (!state.channels.some((c) => c.id === state.channelId)) {
     const first = state.channels.find((c) => !c.archivedAt) ?? state.channels[0];
@@ -2486,13 +2721,21 @@ function openMergeChannel() {
   });
 }
 
-function openRenameChannel() {
+async function openRenameChannel() {
+  await ensureTags();
   if (!state.channel) return;
   openModal(`<form class="mform">
     <h2>频道设置</h2>
     <label class="field"><span>名称</span><input name="name" maxlength="60" value="${esc(state.channel.name)}"></label>
     <label class="field"><span>说明</span><input name="description" maxlength="200" value="${esc(state.channel.description ?? '')}" placeholder="一句话说明这个频道用来干什么"></label>
     ${state.user.isAdmin ? `<label class="field check-field"><input type="checkbox" name="pinned" ${state.channel.pinnedAt ? 'checked' : ''}> <span>置顶（排在频道栏最前面）</span></label>` : ''}
+    ${state.user.isAdmin ? `<div class="field"><span>可见范围（不勾 = 所有人可见）</span>
+      <div class="tag-picker">${(state.tags ?? [])
+        .map(
+          (t) => `<label class="tag-opt"><input type="checkbox" name="chtag" value="${t.id}" ${(state.channel.tagIds ?? []).includes(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`,
+        )
+        .join('') || '<span class="muted">还没有标签，去「成员」里建一个</span>'}</div>
+    </div>` : ''}
     <div class="settings-actions">
       ${state.user.isAdmin && !state.channel.archivedAt ? '<button type="button" class="btn ghost small" data-act="settings-merge">合并到别的频道…</button>' : ''}
       <button type="button" class="btn ghost small" data-act="settings-archive">${state.channel.archivedAt ? '取消归档' : '归档'}</button>
@@ -2537,10 +2780,15 @@ function openRenameChannel() {
           await api('PATCH', `/api/channels/${state.channel.id}/pin`, { pinned: want });
         }
       }
+      const tagBoxes = [...form.querySelectorAll('input[name=chtag]')];
+      if (tagBoxes.length && state.user.isAdmin) {
+        const ids = tagBoxes.filter((b) => b.checked).map((b) => Number(b.value));
+        await api('PATCH', `/api/channels/${state.channel.id}/tags`, { tagIds: ids });
+      }
       await refreshState();
       await loadTopics();
       renderListHead();
-      toast('频道已改名');
+      toast('频道设置已保存');
       closeModal();
     } catch (err) {
       form.querySelector('.form-err').textContent = err.message;
@@ -2758,7 +3006,10 @@ async function openSiteSettings() {
     const patch = {};
     for (const el of form.querySelectorAll('input[name]')) {
       const key = el.name;
-      if (el.type === 'checkbox') patch[key] = el.checked;
+      if (el.type === 'checkbox') {
+        // 不勾选 = 不写入，交给端口自动判断（465 直连 TLS、587 用 STARTTLS）
+        if (el.checked) patch[key] = true;
+      }
       else if (el.type === 'number') patch[key] = Number(el.value);
       else if (el.value !== '') patch[key] = el.value.trim();
     }
@@ -2774,7 +3025,8 @@ async function openSiteSettings() {
   });
 }
 
-function openMembers() {
+async function openMembers() {
+  await ensureTags();
   closeRail();
   const iAmAdmin = !!state.user?.isAdmin;
   const rows = state.members
@@ -2790,9 +3042,17 @@ function openMembers() {
       } else {
         tags = `${u.isAdmin ? '<span class="tag">管理员</span>' : ''}${u.canInvite ? '<span class="tag tag-wait">可邀请</span>' : ''}`;
       }
+      const tagChips =
+        iAmAdmin && (state.tags ?? []).length
+          ? `<span class="tag-set">${state.tags
+              .map(
+                (t) => `<button type="button" class="role-chip thin${(u.tagIds ?? []).includes(t.id) ? ' on' : ''}" data-tag="${t.id}" data-id="${u.id}">${esc(t.name)}</button>`,
+              )
+              .join('')}</span>`
+          : '';
       return `<li><button type="button" class="member-open" data-user="${u.id}">${avatarHtml(u, '', false)}
         <div><div class="u">${esc(u.displayName)}</div><div class="un">@${esc(u.username)}</div></div></button>
-        <span class="role-tags">${tags}</span></li>`;
+        <span class="role-tags">${tags}${tagChips}</span></li>`;
     })
     .join('');
   const canInvite = iAmAdmin || !!state.user?.canInvite;
@@ -2824,6 +3084,24 @@ function openMembers() {
 
   els.modal.addEventListener('click', async (e) => {
     const chip = e.target.closest('[data-role]');
+    const tagChip = e.target.closest('.role-chip[data-tag]');
+    if (tagChip) {
+      const id = Number(tagChip.dataset.id);
+      const tagId = Number(tagChip.dataset.tag);
+      const member = state.members.find((m) => m.id === id);
+      if (!member) return;
+      const next = new Set(member.tagIds ?? []);
+      if (next.has(tagId)) next.delete(tagId);
+      else next.add(tagId);
+      try {
+        await api('PATCH', `/api/users/${id}/tags`, { tagIds: [...next] });
+        member.tagIds = [...next];
+        tagChip.classList.toggle('on');
+      } catch (e2) {
+        toast(e2.message);
+      }
+      return;
+    }
     if (chip) {
       const id = Number(chip.dataset.id);
       const member = state.members.find((m) => m.id === id);
@@ -3168,6 +3446,8 @@ async function runSearch(q, box) {
 async function boot() {
   try {
     const s = await api('GET', '/api/state');
+    state.site = s.site ?? state.site;
+    applySiteInfo();
     if (!s.user) return showAuth(!!s.setupRequired);
     startApp(s);
   } catch (err) {

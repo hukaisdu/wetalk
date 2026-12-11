@@ -79,6 +79,24 @@ db.exec(`
     PRIMARY KEY (message_id, user_id)
   );
 
+  CREATE TABLE IF NOT EXISTS tags (
+    id    INTEGER PRIMARY KEY,
+    name  TEXT    NOT NULL UNIQUE,
+    color TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS user_tags (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tag_id  INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, tag_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS channel_tags (
+    channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    tag_id     INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (channel_id, tag_id)
+  );
+
   CREATE TABLE IF NOT EXISTS topic_reads (
     topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
     user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

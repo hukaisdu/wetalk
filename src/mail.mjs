@@ -212,7 +212,20 @@ function devOutbox({ to, subject, text }) {
 
 // ---------------------------------------------------------------- 对外
 
-export async function sendMail({ to, subject, text }) {
+// SMTP 偶发断连（尤其两个站点共用同一个 QQ 账号时）——先重试一次再报错
+export async function sendMail(opts) {
+  try {
+    return await sendOnce(opts);
+  } catch (err) {
+    const msg = String(err?.message ?? '');
+    const transient = /连接已断开|ECONNRESET|ETIMEDOUT|超时|EPIPE|socket hang up/i.test(msg);
+    if (!transient) throw err;
+    await new Promise((r) => setTimeout(r, 1200));
+    return sendOnce(opts);
+  }
+}
+
+async function sendOnce({ to, subject, text }) {
   const cfg = smtpConfig();
   if (!cfg.host) return devOutbox({ to, subject, text });
 

@@ -347,10 +347,17 @@ async function main() {
   let src = await call('GET', `/api/topics/${topicId}`, undefined, adminToken);
   ok(src.data.links.outbound.some((x) => x.id === linkTarget), 'source 话题记录了出链');
   let dst = await call('GET', `/api/topics/${linkTarget}`, undefined, adminToken);
-  ok(dst.data.links.backlinks.some((x) => x.id === topicId), '目标话题出现了反向引用');
+  ok(dst.data.links.backlinks.some((x) => x.id === topicId && x.channel_id === channelId), '目标话题出现了反向引用（带频道 id）');
   await call('PATCH', `/api/messages/${linkMsg.data.message.id}`, { body: '引用去掉了' }, adminToken);
   src = await call('GET', `/api/topics/${topicId}`, undefined, adminToken);
   ok(!src.data.links.outbound.some((x) => x.id === linkTarget), '编辑后旧链接被清掉');
+  const colon = await call('POST', `/api/topics/${topicId}/messages`, { body: `[[#${linkTarget} : 注释而已]]` }, adminToken);
+  ok(colon.data.message.html.includes(linkTarget) && !colon.data.message.html.includes('注释而已'), '冒号后面只是备注，渲染用话题标题');
+  await call('DELETE', `/api/messages/${colon.data.message.id}`, undefined, adminToken);
+  const linkMsg2 = await call('POST', `/api/topics/${topicId}/messages`, { body: `再看 [[#${linkTarget}]]` }, adminToken);
+  await call('DELETE', `/api/messages/${linkMsg2.data.message.id}`, undefined, adminToken);
+  dst = await call('GET', `/api/topics/${linkTarget}`, undefined, adminToken);
+  ok(!dst.data.links.backlinks.some((x) => x.id === topicId), '删掉消息后反向引用也消失');
 
   console.log('\n置顶');
   r = await call('PATCH', `/api/topics/${topicId}/pin`, { pinned: true }, bobToken);
@@ -691,6 +698,44 @@ async function main() {
   tdb.close();
   ok(owner?.username !== 'demo-owner', '演示账号占着的站长会被移交出去');
   ok(!!owner?.email, '站长落在有邮箱的真人身上');
+
+  console.log('\n话题选择器');
+  const pickTopic = await call('POST', `/api/channels/${channelId}/topics`, { title: '选择器测试话题', body: 'x' }, adminToken);
+  r = await call('GET', '/api/topics?limit=20', undefined, adminToken);
+  ok(r.status === 200 && r.data.topics.some((t) => t.id === pickTopic.data.id), '跨频道列话题');
+  r = await call('GET', `/api/topics?q=${encodeURIComponent('选择器测试')}`, undefined, adminToken);
+  ok(r.data.topics.some((t) => t.id === pickTopic.data.id), '按标题过滤话题');
+
+  console.log('\n标签与可见频道');
+  r = await call('POST', '/api/tags', { name: '审批组' }, adminToken);
+  ok(r.status === 200 && r.data.tag.name === '审批组', '管理员能建标签');
+  const tagId = r.data.tag.id;
+  r = await call('POST', '/api/channels', { name: '保密频道' }, adminToken);
+  const secretId = r.data.id;
+  r = await call('PATCH', `/api/channels/${secretId}/tags`, { tagIds: [tagId] }, adminToken);
+  ok(r.status === 200, '给频道挂标签');
+  r = await call('GET', '/api/state', undefined, bobToken);
+  ok(!r.data.channels.some((c) => c.id === secretId), '没有标签的人看不到这个频道');
+  r = await call('GET', `/api/channels/${secretId}/topics`, undefined, bobToken);
+  ok(r.status === 404, '直接访问频道接口返回 404');
+  r = await call('PATCH', `/api/users/${bobId}/tags`, { tagIds: [tagId] }, adminToken);
+  ok(r.status === 200, '给成员打标签');
+  r = await call('GET', '/api/state', undefined, bobToken);
+  ok(r.data.channels.some((c) => c.id === secretId), '打了标签就能看到');
+  r = await call('GET', '/api/state', undefined, adminToken);
+  ok(r.data.channels.some((c) => c.id === secretId), '管理员始终可见');
+
+  console.log('\n表格渲染');
+  const tbl = await call('POST', `/api/topics/${topicId}/messages`, { body: '| a | b |\n| --- | --- |\n| 1 | 2 |' }, adminToken);
+  ok(tbl.data.message.html.includes('<table>') && tbl.data.message.html.includes('<td>2</td>'), '管道表格渲染成 table');
+  const codeRef = await call('POST', `/api/topics/${topicId}/messages`, { body: '示例：`[[#' + topicId + ']]`' }, adminToken);
+  ok(codeRef.data.message.html.includes('[[#' + topicId + ']]'), '行内代码里的 [[…]] 不被改写');
+
+  console.log('\n初始化向导');
+  r = await call('POST', '/api/auth/setup', { email: 'x@test.local', smtp: { host: 'smtp.example.com' } });
+  ok(r.status === 403, '没开开关时初始化接口不可用');
+  r = await call('GET', '/api/state');
+  ok(r.data.site && r.data.site.setupWizard === false, '默认不显示初始化向导');
 
   console.log('\n静态资源');
   for (const p of ['/', '/app.js', '/style.css', '/vendor/katex/katex.min.js', '/vendor/katex/fonts/KaTeX_Main-Regular.woff2']) {

@@ -110,11 +110,31 @@ export function renderMarkdown(input) {
       const t = chunk.trim();
       if (!t) return '';
       if (/^\u0001\d+\u0001$/.test(t)) return t;
+      const table = renderTable(t);
+      if (table) return table;
       return `<p>${t.replace(/\n/g, '<br>')}</p>`;
     })
     .join('\n');
 
   return html.replace(/\u0001(\d+)\u0001/g, (_, i) => held[Number(i)] ?? '');
+}
+
+// 简单表格：第二行必须是 |---|---| 形式的分隔行
+function renderTable(text) {
+  const lines = text.split('\n').map((l) => l.trim());
+  if (lines.length < 2) return '';
+  if (!lines[0].includes('|') || !/^\|?[\s:-]*(\|[\s:-]*)+\|?$/.test(lines[1])) return '';
+  const cells = (line) => {
+    const t = line.replace(/^\|/, '').replace(/\|$/, '');
+    return t.split('|').map((c) => c.trim());
+  };
+  const head = cells(lines[0]);
+  const rows = lines.slice(2).filter((l) => l.includes('|')).map(cells);
+  const th = head.map((c) => `<th>${c}</th>`).join('');
+  const body = rows
+    .map((r) => `<tr>${head.map((_, i) => `<td>${r[i] ?? ''}</td>`).join('')}</tr>`)
+    .join('');
+  return `<div class="md-table"><table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 // 纯文本摘要：给通知、预览、引用用。

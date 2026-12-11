@@ -494,6 +494,10 @@ svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width:
   cursor: pointer;
 }
 .quiet-expand:hover { color: var(--accent-d); }
+.role-chip.thin { padding: 1px 7px; font-size: 11px; border-radius: 999px; }
+.tag-set { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-left: 4px; }
+.tag-picker { display: flex; flex-wrap: wrap; gap: 10px; padding: 4px 0; }
+.tag-opt { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .owner-chip {
   background: var(--accent);
   color: #fff;
@@ -513,9 +517,16 @@ svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width:
 .ss-bad { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
 .ss-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .site-settings { max-height: 70vh; overflow-y: auto; }
+.md-table { margin: 8px 0 12px; overflow-x: auto; }
+.md-table table { border-collapse: collapse; font-size: 13.5px; min-width: 60%; }
+.md-table th,
+.md-table td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; }
+.md-table th { background: var(--rail); font-weight: 600; }
+.md-table td { vertical-align: top; }
 .topic-links {
-  margin: 18px 0 8px;
-  padding-top: 12px;
+  /* 左边对齐消息正文那一列（24px 外距 + 34px 头像 + 10px 间隔） */
+  margin: 26px 24px 14px 68px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
   font-size: 12.5px;
 }
@@ -1092,6 +1103,7 @@ button:not([disabled]) { cursor: pointer; }
 }
 .mention-item.on { background: var(--accent-soft); }
 .mention-item .un { color: var(--muted); font-size: 12px; }
+.mention-empty { padding: 10px 12px; color: var(--muted); font-size: 12.5px; }
 .mention-pop {
   position: fixed;
   right: 18px;
@@ -1299,6 +1311,7 @@ body.rail-open .backdrop { display: block; }
   body.rail-open .rail { transform: none; }
   .list, .chat { border-right: 0; }
   .msg { padding-left: 14px; padding-right: 14px; }
+  .topic-links { margin-left: 58px; margin-right: 14px; }
   .block { margin: 2px 10px 10px 34px; }
   .block-composer { padding: 8px 8px 7px; }
   .block-composer-bar .hint { display: none; }
